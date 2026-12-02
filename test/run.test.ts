@@ -1,0 +1,24 @@
+import { expect, test } from 'bun:test';
+import { tmpdir } from 'node:os';
+
+import { createRunner, runBun } from '../server/lsp/run.ts';
+
+test('a limited run keeps the start and the end of what it printed, and reads it all', async () => {
+  const script = "process.stdout.write('start' + 'x'.repeat(2_000_000) + 'end')";
+  const outcome = await runBun(['-e', script], { cwd: tmpdir(), limit: 1000 }).outcome;
+
+  expect(outcome?.exitCode).toEqual(0);
+  expect(outcome?.stdout.startsWith('startx')).toEqual(true);
+  expect(outcome?.stdout.endsWith('xend')).toEqual(true);
+  expect(outcome?.stdout).toContain('bytes left out]');
+  expect((outcome?.stdout.length ?? 0) < 1100).toEqual(true);
+});
+
+test('a runner stops what it started and starts nothing once stopped', async () => {
+  const runner = createRunner();
+  const long = runner.run(['-e', 'await Bun.sleep(60_000)'], { cwd: tmpdir() });
+
+  runner.stopAll();
+  expect(await long.outcome).toEqual(undefined);
+  expect(await runner.run(['--version'], { cwd: tmpdir() }).outcome).toEqual(undefined);
+});

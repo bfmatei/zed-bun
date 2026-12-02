@@ -1,0 +1,172 @@
+[fmt]
+printWidth = 100
+singleQuote = true
+sortPackageJson = true
+ignorePatterns = ["dist/**", "target/**", "vendor/**"]
+
+[fmt.sortImports]
+groups = ["builtin", "external", "parent", ["sibling", "index"]]
+
+[lint]
+typeAware = true
+denyWarnings = true
+ignorePatterns = ["dist/**", "target/**", "vendor/**"]
+
+[lint.categories]
+correctness = "error"
+
+[lint.rules]
+"no-restricted-syntax" = [
+  "error",
+  {
+    selector = "Program > VariableDeclaration > VariableDeclarator:not([id.typeAnnotation]) > ArrowFunctionExpression",
+    message = "A module-level function is a function declaration.",
+  },
+  {
+    selector = "Program > ExportNamedDeclaration > VariableDeclaration > VariableDeclarator:not([id.typeAnnotation]) > ArrowFunctionExpression",
+    message = "A module-level function is a function declaration.",
+  },
+]
+"@typescript-eslint/array-type" = "error"
+"@typescript-eslint/consistent-generic-constructors" = "error"
+"@typescript-eslint/consistent-indexed-object-style" = "error"
+"@typescript-eslint/consistent-return" = "error"
+"@typescript-eslint/consistent-type-assertions" = "error"
+"@typescript-eslint/consistent-type-definitions" = "error"
+"@typescript-eslint/consistent-type-exports" = "error"
+"@typescript-eslint/consistent-type-imports" = "error"
+"@typescript-eslint/naming-convention" = [
+  "error",
+  { selector = "variable", modifiers = ["const", "global"], format = [
+    "UPPER_CASE",
+    "camelCase",
+    "PascalCase",
+  ] },
+  { selector = "function", format = [], custom = { regex = "^(get|load|save|new)[A-Z]", match = false } },
+]
+"@typescript-eslint/no-confusing-void-expression" = "error"
+"@typescript-eslint/no-deprecated" = "error"
+"@typescript-eslint/no-extraneous-class" = ["error", { allowEmpty = true }]
+"@typescript-eslint/no-inferrable-types" = "error"
+"@typescript-eslint/no-misused-spread" = ["error", { allow = [{ from = "lib", name = "string" }] }]
+"@typescript-eslint/no-non-null-assertion" = "error"
+"@typescript-eslint/no-unnecessary-condition" = "error"
+"@typescript-eslint/no-unnecessary-template-expression" = "error"
+"@typescript-eslint/no-unnecessary-type-arguments" = "error"
+"@typescript-eslint/no-unnecessary-type-conversion" = "error"
+"@typescript-eslint/no-unsafe-type-assertion" = "error"
+"@typescript-eslint/no-useless-constructor" = "error"
+"@typescript-eslint/prefer-enum-initializers" = "error"
+"@typescript-eslint/prefer-find" = "error"
+"@typescript-eslint/prefer-for-of" = "error"
+"@typescript-eslint/prefer-includes" = "error"
+"@typescript-eslint/prefer-nullish-coalescing" = "error"
+"@typescript-eslint/prefer-optional-chain" = "error"
+"@typescript-eslint/prefer-readonly" = "error"
+"@typescript-eslint/prefer-reduce-type-parameter" = "error"
+"@typescript-eslint/prefer-regexp-exec" = "error"
+"@typescript-eslint/prefer-string-starts-ends-with" = "error"
+"@typescript-eslint/return-await" = "error"
+"@typescript-eslint/strict-boolean-expressions" = "error"
+"@typescript-eslint/switch-exhaustiveness-check" = "error"
+"@typescript-eslint/unified-signatures" = "error"
+"array-callback-return" = "error"
+"bun:test/consistent-test-it" = ["error", { fn = "test", withinDescribe = "test" }]
+"bun:test/expect-expect" = [
+  "error",
+  { assertFunctionNames = ["expect", "rejects", "resolves", "assert", "assert.*"] },
+]
+"bun:test/no-conditional-expect" = "error"
+"bun:test/no-identical-title" = "error"
+"bun:test/no-restricted-matchers" = [
+  "error",
+  { toStrictEqual = "toEqual is the one equality matcher." },
+]
+"bun:test/prefer-hooks-in-order" = "error"
+"bun:test/prefer-hooks-on-top" = "error"
+"bun:test/prefer-to-have-length" = "error"
+"bun:test/valid-expect" = "off"
+"curly" = "error"
+"default-param-last" = "error"
+"eqeqeq" = "error"
+"grouped-accessor-pairs" = "error"
+"guard-for-in" = "error"
+"import/consistent-type-specifier-style" = "error"
+"import/extensions" = ["error", "always", { ignorePackages = true }]
+"import/first" = "error"
+"import/no-commonjs" = "error"
+"import/no-cycle" = "error"
+"import/no-duplicates" = "error"
+"import/no-mutable-exports" = "error"
+"import/no-named-as-default" = "error"
+"import/no-namespace" = "error"
+"import/no-self-import" = "error"
+"max-depth" = ["error", 4]
+"n/no-process-env" = "error"
+"no-alert" = "error"
+"no-await-in-loop" = "error"
+"no-console" = "error"
+"no-else-return" = "error"
+"no-eq-null" = "error"
+"no-implicit-coercion" = "error"
+"no-loop-func" = "error"
+"no-multi-assign" = "error"
+"no-multi-str" = "error"
+"no-param-reassign" = "error"
+"no-plusplus" = ["error", { allowForLoopAfterthoughts = true }]
+"no-return-assign" = "error"
+"no-script-url" = "error"
+"no-self-compare" = "error"
+"no-unneeded-ternary" = "error"
+"no-unreachable-loop" = "error"
+"no-useless-computed-key" = "error"
+"no-useless-concat" = "error"
+"no-useless-return" = "error"
+"no-warning-comments" = "error"
+"object-shorthand" = "error"
+"operator-assignment" = "error"
+"oxc/no-accumulating-spread" = "error"
+"oxc/no-barrel-file" = "error"
+"oxc/no-map-spread" = "error"
+"prefer-arrow-callback" = "error"
+"prefer-exponentiation-operator" = "error"
+"prefer-object-has-own" = "error"
+"prefer-object-spread" = "error"
+"prefer-template" = "error"
+"promise/catch-or-return" = ["error", { allowThen = true }]
+"promise/no-multiple-resolved" = "error"
+"promise/no-nesting" = "error"
+"radix" = "error"
+"symbol-description" = "error"
+"unicorn/catch-error-name" = "error"
+"unicorn/consistent-function-scoping" = "error"
+"unicorn/error-message" = "error"
+"unicorn/explicit-length-check" = "error"
+"unicorn/filename-case" = "error"
+"unicorn/no-array-for-each" = "error"
+"unicorn/no-array-sort" = "error"
+"unicorn/no-lonely-if" = "error"
+"unicorn/prefer-array-find" = "error"
+"unicorn/prefer-array-flat-map" = "error"
+"unicorn/prefer-array-some" = "error"
+"unicorn/prefer-math-min-max" = "error"
+"unicorn/prefer-node-protocol" = "error"
+"unicorn/prefer-optional-catch-binding" = "error"
+"unicorn/prefer-regexp-test" = "error"
+"unicorn/prefer-set-has" = "error"
+"unicorn/prefer-spread" = "error"
+"unicorn/prefer-string-replace-all" = "error"
+"unicorn/prefer-string-slice" = "error"
+"unicorn/prefer-string-trim-start-end" = "error"
+"unicorn/prefer-structured-clone" = "error"
+"unicorn/require-number-to-fixed-digits-argument" = "error"
+"unicorn/throw-new-error" = "error"
+"yoda" = "error"
+
+[[lint.overrides]]
+files = ["server/quiet-console.ts"]
+rules = { "no-console" = "off" }
+
+[[lint.overrides]]
+files = ["server/lsp/run.ts", "server/trace.ts"]
+rules = { "n/no-process-env" = "off" }

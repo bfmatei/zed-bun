@@ -1,0 +1,32 @@
+id = "bun"
+name = "Bun"
+version = "0.1.0"
+schema_version = 1
+authors = ["Bogdan Matei"]
+description = "Bun in Zed: lint and type errors as you edit, failed tests where they fail, and a Bun debugger."
+repository = "https://github.com/bfmatei/zed-bun"
+
+[language_servers.bun]
+name = "Bun"
+languages = [
+  "CSS",
+  "HTML",
+  "JavaScript",
+  "JSON",
+  "JSONC",
+  "Markdown",
+  "TSX",
+  "TypeScript",
+  "TOML",
+  "YAML",
+]
+
+[debug_adapters.Bun]
+schema_path = "debug_adapter_schemas/Bun.json"
+
+[debug_locators.bun]
+
+[[capabilities]]
+kind = "download_file"
+host = "github.com"
+path = ["bfmatei", "zed-bun", "**"]

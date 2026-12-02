@@ -1,0 +1,19 @@
+{
+  "name": "zed-bun",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bun in Zed: lint and type errors as you edit, failed tests where they fail, and a Bun debugger.",
+  "type": "module",
+  "scripts": {
+    "build": "bun build server/main.ts --target=bun --outfile=dist/zed-bun.js",
+    "check": "bun run build && bun fmt --check && bun lint && bun check --no-script && bun test && bun scripts/check-versions.ts",
+    "check:rust": "cargo fmt --check && cargo test && cargo build --release --target wasm32-wasip2",
+    "fix": "bun fmt && bun lint --fix",
+    "playground": "bun scripts/playground.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "source-map-js": "1.3.0"
+  },
+  "packageManager": "bun@1.4.5"
+}

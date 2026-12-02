@@ -1,0 +1,81 @@
+# AGENTS.md
+
+A Zed extension for Bun: a language server (lint, type checks, tests, coverage, `bunfig.toml`, `package.json`, formatting, Bun Shell tokens) and a debug adapter, written in TypeScript and run by Bun, behind a thin Rust layer that Zed loads as WebAssembly. [README.md](README.md) says what it does and how it is configured.
+
+## Layout
+
+- `src/lib.rs`: the Rust Zed loads. It finds Bun, downloads the bundle of the release with the extension's version (or runs the one `lsp.bun.settings.server.path` names), starts the server or the adapter, and maps Zed's tasks to debug scenarios. Keep logic out of it: what does not need Zed's API belongs in `server/`.
+- `server/`: `main.ts` picks the mode; `lsp/` is the language server, one file for each tool; `dap/adapter.ts` joins stdio to Bun's adapter.
+- `vendor/bun/`: Bun's debug adapter, copied by `scripts/vendor.ts bun-v<version>` and never edited by hand. A change to it is a patch in that script, an exact text it replaces, listed with its reason in `vendor/bun/VENDOR.md`. The copy is put together beside `vendor/bun` and replaces it only once whole.
+- `dist/zed-bun.js`: the bundle, built by `bun run build` and not committed; the release workflow attaches it to each release.
+- `debug_adapter_schemas/Bun.json`: the launch and attach fields Zed offers.
+- `scripts/`: the vendoring; the version check (`bun scripts/check-versions.ts`, or with a tag as `v0.1.0`), which holds the three versions and a release's tag equal; and the playground (`bun scripts/playground.ts <folder>`), a Bun project with something for every part of the extension, and a `CHECKLIST.md` to try it in Zed.
+
+## How it works
+
+What a change must keep and the code does not show.
+
+### Both modes
+
+- `server/wire.ts` joins the chunks of a message only once its body is complete, since Zed sends the whole of a file with every change.
+- LSP, `bun lint`, `bun check` and `bun fmt` all count UTF-16 units, so no offset is ever converted.
+
+### Running Bun's tools
+
+- Every tool runs through the runner of `server/lsp/run.ts`, on the Bun that runs the server, the one Zed was pointed at. A child outlives the process that started it, so the runner stops every one on `shutdown`, `exit`, a closed stdin and SIGTERM, and starts none after.
+- Test and coverage runs report in files, so what they print is capped at `OUTPUT_LIMIT`, its start and end kept; a child's output is read to the end whatever the cap, as a child with a full pipe stops. What is parsed (`bun check`, `bun lint`, `bun audit`) is read whole.
+- An older Bun lacks `bun lint`, `bun fmt` or `bun check` and would run a project script of that name instead, so the tools are asked for their usage from a folder with no `package.json`. Requests wait until that has set the features.
+- A Bun project has a lockfile, a `bunfig.toml` or a `packageManager` naming Bun. A `bunfig.toml` that does not parse still counts when it has the table, so the tool runs and reports the error rather than going quiet.
+
+### Diagnostics
+
+- A `publishDiagnostics` replaces everything said of a file before, so `diagnostics.ts` publishes the union of what every tool found there, and only when it changes.
+- The tools read files on disk, so a change from anywhere counts. Zed watches the `WATCHED_FILES` patterns when it supports dynamic registration; otherwise Bun's `fs.watch` does, folder by folder on Linux, `node_modules` included. A project file reloads the project, which can turn a feature on, and a new `bun.lock` makes the audit run again.
+- Zed sends `didSave` for every language it starts the server for, Markdown included, and sends the same settings again: both are filtered. A change of settings sends a semantic tokens refresh, as Zed asks for tokens only when a file changes.
+- Zed's Project Diagnostics panel lists errors and warnings, not information. The audit and the package checks run as the project opens, and an install problem is a warning, so the panel lists them; a newer version is information, shown in `package.json` only.
+- Zed's TypeScript server reports the open files, so their `bun check` errors are withdrawn `LEAVE_DELAY` after a file opens. Zed's diagnostics tab opens a file to show it and closes it once nothing is left to show, which would loop: a file closed within `CLOSED_BY_VIEW` of the withdrawal keeps its errors (`keptShown`) until it is edited or has none left.
+- `bun check` runs with `--all`, as identical errors are grouped past 50 otherwise, and drops the problems of dependencies. `--aot` runs after it, never alongside: its type errors repeat the check's and are dropped, its own are numbered from TS100000, and open files keep them, as the TypeScript server knows nothing of `bun compile`.
+- `bun lint` prints its JSON report whatever its exit code; anything else is a failure to run. A broken `bunfig.toml` fails every run, so it is shown once, where the tool points; with no source file open, a lint of nothing checks it. The rule list comes from a folder with no `bunfig.toml`. Zed opens many files at once to show its diagnostics, so at most `LINT_CONCURRENCY` lints run together.
+
+### Editing
+
+- Zed marks the line of the cursor wherever an action is offered, so each action is offered only where it belongs.
+- The fix-all asked for alone, as `code_actions_on_format` asks, fixes the latest text; beside a fixable problem it fixes the text of the last lint, once for each version. It is withdrawn when the text changed while `bun lint` ran, and its edit names that version when Zed supports `documentChanges`. The fix that applies suggestions is never offered on save: a suggestion can change what the code does.
+- Formatting is one edit of the whole document, which Zed diffs, so the cursor and the folds outside what changed stay where they were.
+- `bunfig.toml` completion filters by what was typed, `@` and `/` included, which Zed's own filter leaves out, and answers as incomplete so that Zed asks again. `bunfig.ts` reads just enough TOML, and `shell.ts` and `tests.ts` just enough JavaScript, to skip values, strings, comments and regular expressions; they stop at what they cannot read.
+
+### Tests and coverage
+
+- `bun test -t` matches a test's whole name, its describe blocks' and its own joined by spaces, so a block's tests are those whose name starts with the block's and a space; `test.each` formats its names and is left out. A run of some tests answers for those alone. Only a failure interrupts with a message.
+- Each test file has one report, so a tab showing it reloads with each run; reports older than `REPORT_AGE` are removed.
+- The project's `[test] coverageDir` wins over `--coverage-dir`, so a run cannot write elsewhere: the last `lcov.info` is set aside first, so that it is never read as the new run's.
+
+### Packages and the audit
+
+- The registry's answers are kept for `AUDIT_INTERVAL` by registry and `package@version`, only for what `bun.lock` still has, and one asked for already is not asked again. A check a newer one overtook publishes nothing. `bun.lock` alone says what the install lacks, so that is published first.
+- `bun.lock` keys a nested package by the names on its path, as `mkdirp/minimist`, a scoped name counting as one. An advisory counts where the installed version is in its `vulnerable_versions`; a prerelease, or an advisory with no range, cannot be ruled out.
+
+### The debugger
+
+- `server/dap/adapter.ts` fits Zed's requests to Bun's adapter. It tells the adapter that Zed sends `configurationDone`, or the program would start at `initialize` and run past every breakpoint; a launch with no runtime runs the Bun that runs the adapter; one with `runtimeArgs` and no program runs them as they are; and a test run gets no timeout, so a breakpoint does not fail it.
+
+### `src/lib.rs`
+
+- The bundle downloads to a `.part` file and takes its name once whole, as Zed writes a download straight into the file it names; older versions' bundles and parts are removed.
+- A task becomes a debug scenario only when it runs Bun alone: a bare `bun`, the one Zed found; a path to it, Windows' included; or the variable through which Zed's `package.json` tasks name their runner, with no shell syntax in the arguments. Zed quotes some arguments for the shell a task runs in, and the debugger runs none, so they are unquoted. The scenario launches the task directly, with no build step for `run_dap_locator`.
+- `dap.Bun.binary` names a local bundle for the adapter alone; `server.path` for both.
+
+### The tests
+
+- The end-to-end tests run the built bundle as `src/lib.rs` does, copied away from `node_modules` so that a dependency it left out fails as it would in Zed, and with Bun kept off the fixture's `bunfig.toml`. `test/server.test.ts` runs the server in the test's own process, so that the test decides when each message arrives.
+
+## Rules
+
+- `bun run check` passes before a change is done; after a change to `src/lib.rs`, `bun run check:rust` too.
+- `package.json`, `Cargo.toml` and `extension.toml` carry one version, which `bun run check` holds equal; the extension downloads the release tagged with it.
+- stdout is the protocol in both modes: write logs to stderr or `window/logMessage`, never `console.log` to stdout. `server/quiet-console.ts` sends the console to stderr and stays the first import of `server/main.ts`, ahead of the vendored adapter, which logs as it develops.
+- A setting is read in `server/lsp/settings.ts`, with its default, and documented in the README's settings block; only `debugger.enabled` and `server.path` are read in Rust.
+- Outside a Bun project the server stays idle: no process, no watcher. Each code action is offered only where it applies.
+- Bun runs everything; there is no Node. The code has no comments: what a change must keep and the code does not show goes in How it works. Prose is British English, without contractions.
+- A blank line goes around every block (`if`, `for`, `try`, `switch`, `match`, a function) and every statement over several lines, between a declaration and a statement that is not one, and before `return`, `continue`, `break`, `throw` and a Rust tail expression, unless it opens its block. `bun fmt` keeps these lines but does not add them. Fixed text over several lines is one template literal, not an array of lines joined.
+- An end-to-end test drives the built bundle as Zed would; add one for each new request or command.
