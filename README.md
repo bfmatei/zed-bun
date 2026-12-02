@@ -2,7 +2,7 @@
 
 Bun's own tools in [Zed](https://zed.dev): type errors across the whole project, lint problems as you type, tests that run from the code and mark where they fail, a test report and coverage, a Bun debugger, help with `bunfig.toml`, the state of every dependency in `package.json`, formatting with `bun fmt`, and colours for Bun Shell. Zed's TypeScript server stays as it is; this extension adds what Bun knows.
 
-It has been used with Zed on macOS and a Bun 1.4.6 canary. Linux, Windows and the released Bun 1.4.5 have not been tried in Zed; Bun 1.4.5 has every command and flag the extension uses but `bun check --aot`.
+It has been used with Zed on macOS and a Bun 1.4.6 canary. Linux, Windows and the released Bun 1.4.5 have not been tried in Zed. Bun 1.4.5 lacks `bun lint` and `bun check --aot`, so lint and the `--aot` check need a canary until Bun 1.4.6.
 
 ![Zed's Project Diagnostics with a bun audit advisory, a bun check --aot warning, lint problems and a type error, from files that are not open](docs/screenshots/project-diagnostics.png)
 
@@ -56,7 +56,7 @@ Every part turns itself on where it fits, as `"auto"` in the settings, and the e
 ## Requirements
 
 - **Zed 0.205 or later**, for version 0.7.0 of the extension API. The Bun Shell colours need a Zed with the `semantic_tokens` setting.
-- **Bun 1.4.5 or later**, on the `PATH` of your login shell or named in `lsp.bun.binary.path`. Lint, formatting and the type check need `bun lint`, `bun fmt` and `bun check`, and `typecheck.aot` needs `bun check --aot`, newer than 1.4.5; with a Bun that lacks one, the extension turns that part off and says so.
+- **Bun 1.4.5 or later**, on the `PATH` of your login shell or named in `lsp.bun.binary.path`. Formatting and the type check need `bun fmt` and `bun check`. Lint needs `bun lint` and `typecheck.aot` needs `bun check --aot`, which only a canary has until Bun 1.4.6 (`bun upgrade --canary`). With a Bun that lacks one, the extension turns that part off and says so.
 - **A text `bun.lock`** for the audit and the dependency checks. A binary `bun.lockb` is not read.
 
 ## Installation

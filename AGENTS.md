@@ -72,7 +72,7 @@ What a change must keep and the code does not show.
 ## Rules
 
 - `bun run check` passes before a change is done; after a change to `src/lib.rs`, `bun run check:rust` too.
-- `package.json`, `Cargo.toml` and `extension.toml` carry one version, which `bun run check` holds equal; the extension downloads the release tagged with it.
+- `package.json`, `Cargo.toml` and `extension.toml` carry one version, which `bun run check` holds equal; the extension downloads the release tagged with it. CI runs a Bun canary, as the 1.4.5 that `packageManager` names has no `bun lint`; once a release has it, the workflows go back to `bun-version-file: package.json`.
 - stdout is the protocol in both modes: write logs to stderr or `window/logMessage`, never `console.log` to stdout. `server/quiet-console.ts` sends the console to stderr and stays the first import of `server/main.ts`, ahead of the vendored adapter, which logs as it develops.
 - A setting is read in `server/lsp/settings.ts`, with its default, and documented in the README's settings block; only `debugger.enabled` and `server.path` are read in Rust.
 - Outside a Bun project the server stays idle: no process, no watcher. Each code action is offered only where it applies.
