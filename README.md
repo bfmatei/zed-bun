@@ -254,7 +254,7 @@ Zed loads the Rust in `src/` as WebAssembly. It downloads the bundle of `server/
 
 ## Development
 
-You need [Bun](https://bun.sh) and [Rust with rustup](https://rustup.rs), with the `wasm32-wasip2` target (`rustup target add wasm32-wasip2`).
+You need [Bun](https://bun.sh) and Rust with the `wasm32-wasip2` target: `mise install` brings the toolchain `mise.toml` names, or, without [mise](https://mise.jdx.dev), [rustup](https://rustup.rs) and `rustup target add wasm32-wasip2`.
 
 ```sh
 bun install

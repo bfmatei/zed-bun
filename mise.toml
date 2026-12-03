@@ -1,0 +1,3 @@
+# The Rust the extension builds with, and the WebAssembly target Zed loads; check.yml sets up the same.
+[tools]
+rust = { version = "stable", targets = ["wasm32-wasip2"], components = ["rustfmt"] }
