@@ -72,7 +72,8 @@ What a change must keep and the code does not show.
 ## Rules
 
 - `bun run check` passes before a change is done; after a change to `src/lib.rs`, `bun run check:rust` too.
-- `package.json`, `Cargo.toml` and `extension.toml` carry one version, which `bun run check` holds equal; the extension downloads the release tagged with it. CI runs a Bun canary, as the 1.4.5 that `packageManager` names has no `bun lint`; once a release has it, the workflows go back to `bun-version-file: package.json`.
+- `package.json`, `Cargo.toml` and `extension.toml` carry one version, which `bun run check` holds equal; the extension downloads the release tagged with it. CI runs a Bun canary, as the release `packageManager` names, which Renovate moves with `@types/bun`, has no `bun lint`; once a release has it, the workflows go back to `bun-version-file: package.json`.
+- Renovate (`renovate.json`) opens its pull requests each morning between 04:00 and 10:00, for releases at least 3 days old, as `bunfig.toml`'s `minimumReleaseAge` asks of `bun add`. It merges npm's minor and patch updates, in one pull request, once the check workflow passes; an action and a crate are merged by hand, and a major, or a minor of `zed_extension_api`, which raises the oldest Zed the extension runs in, waits for its box in the Dependency Dashboard. It leaves `vendor/` alone, which only `scripts/vendor.ts` changes.
 - stdout is the protocol in both modes: write logs to stderr or `window/logMessage`, never `console.log` to stdout. `server/quiet-console.ts` sends the console to stderr and stays the first import of `server/main.ts`, ahead of the vendored adapter, which logs as it develops.
 - A setting is read in `server/lsp/settings.ts`, with its default, and documented in the README's settings block; only `debugger.enabled` and `server.path` are read in Rust.
 - Outside a Bun project the server stays idle: no process, no watcher. Each code action is offered only where it applies.

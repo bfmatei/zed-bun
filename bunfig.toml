@@ -1,3 +1,8 @@
+[install]
+peer = false
+ignoreScripts = true
+minimumReleaseAge = 259200
+
 [fmt]
 printWidth = 100
 singleQuote = true
