@@ -9,7 +9,7 @@ A Zed extension for Bun: a language server (lint, type checks, tests, coverage, 
 - `vendor/bun/`: Bun's debug adapter, copied by `scripts/vendor.ts bun-v<version>` and never edited by hand. A change to it is a patch in that script, an exact text it replaces, listed with its reason in `vendor/bun/VENDOR.md`. The copy is put together beside `vendor/bun` and replaces it only once whole.
 - `dist/zed-bun.js`: the bundle, built by `bun run build` and not committed; the release workflow attaches it to each release.
 - `debug_adapter_schemas/Bun.json`: the launch and attach fields Zed offers.
-- `scripts/`: the vendoring; the version check (`bun scripts/check-versions.ts`, or with a tag as `v0.1.0`), which holds the three versions and a release's tag equal; and the playground (`bun scripts/playground.ts <folder>`), a Bun project with something for every part of the extension, and a `CHECKLIST.md` to try it in Zed.
+- `scripts/`: the vendoring; the version check (`bun scripts/check-versions.ts`, or with a tag as `v0.1.0`), which holds the three versions and a release's tag equal; the playground (`bun scripts/playground.ts <folder>`), a Bun project with something for every part of the extension, and a `CHECKLIST.md` to try it in Zed; and the install (`bun run install:zed`, or with a tag as `v0.1.0`), which puts a release in Zed without its registry.
 
 ## How it works
 
@@ -64,6 +64,10 @@ What a change must keep and the code does not show.
 - The bundle downloads to a `.part` file and takes its name once whole, as Zed writes a download straight into the file it names; older versions' bundles and parts are removed.
 - A task becomes a debug scenario only when it runs Bun alone: a bare `bun`, the one Zed found; a path to it, Windows' included; or the variable through which Zed's `package.json` tasks name their runner, with no shell syntax in the arguments. Zed quotes some arguments for the shell a task runs in, and the debugger runs none, so they are unquoted. The scenario launches the task directly, with no build step for `run_dap_locator`.
 - `dap.Bun.binary` names a local bundle for the adapter alone; `server.path` for both.
+
+### Installing without the registry
+
+- `scripts/install.ts` builds the WebAssembly from the release's tag, never the working tree, so that it matches the bundle the extension downloads, and only for a release that has the bundle. It puts it in Zed's `installed` folder as a folder, as a link there is a dev extension, which Zed builds again from its source. Zed's packager adds a `[lib]` table to `extension.toml`, with the version of the extension API, and the copy has it too. An extension in no registry is never updated, so each release is installed again.
 
 ### The tests
 

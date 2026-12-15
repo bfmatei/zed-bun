@@ -63,6 +63,8 @@ Every part turns itself on where it fits, as `"auto"` in the settings, and the e
 
 In Zed, run **zed: extensions**, search for **Bun** and install it.
 
+Without Zed's registry, a clone of this repository installs a release on macOS: `bun run install:zed` for the version of the clone, or `bun run install:zed v0.1.0`. It builds the extension from that release's tag, which needs the Rust of [Development](#development), and puts it where Zed keeps the extensions it installs. Zed does not update it, so run it again for a new release; it uninstalls as any other.
+
 The first time it starts, the extension downloads its language server and debug adapter, one JavaScript file, from the release of this repository with the extension's version, and keeps it for that version.
 
 ## Getting started
@@ -262,6 +264,7 @@ bun run build                     # dist/zed-bun.js: the language server and the
 bun run check                     # build, format, lint, types and tests
 bun run check:rust                # Rust formatting, tests and the WebAssembly build Zed makes
 bun run playground /some/folder   # a Bun project with something for every part to find
+bun run install:zed               # a release in Zed, without its registry
 ```
 
 To try a change in Zed, run **zed: install dev extension** and choose this folder, then point the extension at your build in place of a release:

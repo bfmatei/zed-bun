@@ -9,6 +9,7 @@
     "check": "bun run build && bun fmt --check && bun lint && bun check --no-script && bun test && bun scripts/check-versions.ts",
     "check:rust": "cargo fmt --check && cargo test && cargo build --release --target wasm32-wasip2",
     "fix": "bun fmt && bun lint --fix",
+    "install:zed": "bun scripts/install.ts",
     "playground": "bun scripts/playground.ts"
   },
   "devDependencies": {
