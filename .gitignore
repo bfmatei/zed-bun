@@ -1,0 +1,6 @@
+.trace/
+dist/
+node_modules/
+target/
+mise.local.toml
+*.wasm

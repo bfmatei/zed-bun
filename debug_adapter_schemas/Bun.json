@@ -1,0 +1,89 @@
+{
+  "oneOf": [
+    {
+      "title": "Launch",
+      "type": "object",
+      "properties": {
+        "request": {
+          "const": "launch"
+        },
+        "program": {
+          "type": "string",
+          "description": "The file to run. A test file runs under bun test. Leave it out to run runtimeArgs as they are."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments after the program."
+        },
+        "runtime": {
+          "type": "string",
+          "description": "The Bun to run, by default the one the extension runs on."
+        },
+        "runtimeArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments to Bun before the program, such as [\"test\", \"--timeout\", \"0\"]."
+        },
+        "cwd": {
+          "type": "string",
+          "description": "The working directory, by default the project's root."
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Environment variables, added to the project's shell environment."
+        },
+        "strictEnv": {
+          "type": "boolean",
+          "default": false,
+          "description": "Pass only env, not the project's shell environment."
+        },
+        "stopOnEntry": {
+          "type": "boolean",
+          "default": false,
+          "description": "Pause on the first line."
+        },
+        "noDebug": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run without breakpoints."
+        },
+        "watchMode": {
+          "enum": [false, true, "hot"],
+          "default": false,
+          "description": "Restart on changes (--watch) or reload in place (--hot)."
+        }
+      },
+      "required": ["request"]
+    },
+    {
+      "title": "Attach",
+      "type": "object",
+      "properties": {
+        "request": {
+          "const": "attach"
+        },
+        "url": {
+          "type": "string",
+          "description": "The inspector's url, as Bun prints it under --inspect, such as ws://localhost:6499/abc."
+        },
+        "stopOnEntry": {
+          "type": "boolean",
+          "default": false
+        },
+        "noDebug": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": ["request", "url"]
+    }
+  ]
+}
