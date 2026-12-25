@@ -24,15 +24,14 @@ function isMessage(value: unknown): value is Message {
   );
 }
 
-export function createClient(command: string[], cwd: string): Client {
-  const [program = 'bun', ...args] = command;
-  const child = spawn(program, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+export function createInbox(
+  send: Client['send'],
+  stderr: Client['stderr'],
+): Pick<Client, 'messages' | 'waitFor'> & { feed: (chunk: Uint8Array) => void } {
   const messages: Message[] = [];
 
   const waiters: { match: (message: Message) => boolean; resolve: (message: Message) => void }[] =
     [];
-
-  let errors = '';
 
   const feed = createFramer((message) => {
     if (!isMessage(message)) {
@@ -42,7 +41,7 @@ export function createClient(command: string[], cwd: string): Client {
     messages.push(message);
 
     if (message.method !== undefined && message.id !== undefined) {
-      child.stdin.write(formatFrame({ jsonrpc: '2.0', id: message.id, result: null }));
+      send({ jsonrpc: '2.0', id: message.id, result: null });
     }
 
     for (const waiter of waiters.filter((candidate) => candidate.match(message))) {
@@ -51,17 +50,9 @@ export function createClient(command: string[], cwd: string): Client {
     }
   });
 
-  child.stdout.on('data', (chunk: Uint8Array) => {
-    feed(chunk);
-  });
-
-  child.stderr.on('data', (chunk: Uint8Array) => {
-    errors += Buffer.from(chunk).toString('utf8');
-  });
-
   return {
     messages,
-    send: (message) => child.stdin.write(formatFrame(message)),
+    feed,
     waitFor: (match, timeout = 15_000) => {
       const seen = messages.find(match);
 
@@ -73,7 +64,7 @@ export function createClient(command: string[], cwd: string): Client {
         const timer = setTimeout(() => {
           reject(
             new Error(
-              `Timed out; got ${JSON.stringify(messages.slice(-5))}; stderr: ${errors.slice(-1500)}`,
+              `Timed out; got ${JSON.stringify(messages.slice(-5))}; stderr: ${stderr().slice(-1500)}`,
             ),
           );
         }, timeout);
@@ -87,6 +78,32 @@ export function createClient(command: string[], cwd: string): Client {
         });
       });
     },
+  };
+}
+
+export function createClient(command: string[], cwd: string): Client {
+  const [program = 'bun', ...args] = command;
+  const child = spawn(program, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  let errors = '';
+
+  const send = (message: Record<string, unknown>): void => {
+    child.stdin.write(formatFrame(message));
+  };
+
+  const { messages, feed, waitFor } = createInbox(send, () => errors);
+
+  child.stdout.on('data', (chunk: Uint8Array) => {
+    feed(chunk);
+  });
+
+  child.stderr.on('data', (chunk: Uint8Array) => {
+    errors += Buffer.from(chunk).toString('utf8');
+  });
+
+  return {
+    messages,
+    send,
+    waitFor,
     stderr: () => errors,
     end: () => {
       child.stdin.end();

@@ -139,7 +139,10 @@ export function runLanguageServer(): void {
   process.on('SIGTERM', quit);
 }
 
-export function createLanguageServer(connection: Connection): { close: () => void } {
+export function createLanguageServer(
+  connection: Connection,
+  leaveDelay = LEAVE_DELAY,
+): { close: () => void } {
   const documents = new Map<string, Document>();
   const lintCaches = new Map<string, LintCache>();
   const lintTimers = new Map<string, Timer>();
@@ -1264,7 +1267,7 @@ export function createLanguageServer(connection: Connection): { close: () => voi
 
         leftToEditor.set(path, Date.now());
         store.set(path, 'typecheck', isLeftToEditor(path) ? [] : (typeDiagnostics.get(path) ?? []));
-      }, LEAVE_DELAY),
+      }, leaveDelay),
     );
   }
 

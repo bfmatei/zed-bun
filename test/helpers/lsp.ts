@@ -1,7 +1,12 @@
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
-import { createClient } from './client.ts';
+import { createConnection } from '../../server/lsp/rpc.ts';
+import { createLanguageServer } from '../../server/lsp/server.ts';
+import { formatFrame } from '../../server/wire.ts';
+
+import { createClient, createInbox } from './client.ts';
 import type { Client, Message } from './client.ts';
 import { createServerCommand } from './fixture.ts';
 import { isRecord, listAt } from './read.ts';
@@ -70,13 +75,11 @@ export const QUIET = {
   packages: { enabled: false },
 };
 
-export function start(
+function initialize(
   root: string,
-  initializationOptions: unknown = {},
-  capabilities: Record<string, unknown> = {},
+  initializationOptions: unknown,
+  capabilities: Record<string, unknown>,
 ): Promise<Message> {
-  client = createClient(createServerCommand('lsp'), root);
-
   const initialized = request('initialize', {
     processId: process.pid,
     rootUri: pathToFileURL(root).href,
@@ -92,6 +95,54 @@ export function start(
 
     return response;
   });
+}
+
+export function start(
+  root: string,
+  initializationOptions: unknown = {},
+  capabilities: Record<string, unknown> = {},
+): Promise<Message> {
+  client = createClient(createServerCommand('lsp'), root);
+
+  return initialize(root, initializationOptions, capabilities);
+}
+
+export function startInProcess(
+  root: string,
+  initializationOptions: unknown,
+  leaveDelay: number,
+): Promise<Message> {
+  const input = new PassThrough();
+
+  const send = (message: Record<string, unknown>): void => {
+    setImmediate(() => {
+      input.write(formatFrame(message));
+    });
+  };
+
+  const { messages, feed, waitFor } = createInbox(send, () => '');
+
+  const connection = createConnection(input, (text) => {
+    feed(Buffer.from(text));
+  });
+
+  const { close } = createLanguageServer(connection, leaveDelay);
+
+  connection.listen(close);
+
+  client = {
+    messages,
+    send,
+    waitFor,
+    stderr: () => '',
+    end: () => {
+      input.end();
+    },
+    exited: Promise.resolve(null),
+    close,
+  };
+
+  return initialize(root, initializationOptions, {});
 }
 
 export function request(method: string, params: unknown): Promise<Message> {

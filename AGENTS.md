@@ -73,7 +73,7 @@ What a change must keep and the code does not show.
 
 ### The tests
 
-- The end-to-end tests run the built bundle as `src/lib.rs` does, copied away from `node_modules` so that a dependency it left out fails as it would in Zed, and with Bun kept off the fixture's `bunfig.toml`. `test/server.test.ts` runs the server in the test's own process, so that the test decides when each message arrives.
+- The end-to-end tests run the built bundle as `src/lib.rs` does, copied away from `node_modules` so that a dependency it left out fails as it would in Zed, and with Bun kept off the fixture's `bunfig.toml`. `test/server.test.ts` runs the server in the test's own process, so that the test decides when each message arrives and can shorten `LEAVE_DELAY`.
 
 ## Rules
 
