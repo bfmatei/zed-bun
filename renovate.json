@@ -23,10 +23,11 @@
       "rangeStrategy": "bump"
     },
     {
-      "description": "npm's minor and patch updates, packageManager's Bun and @types/bun among them, in one pull request, which Renovate merges once the check workflow passes",
+      "description": "npm's minor and patch updates, packageManager's Bun and @types/bun among them, in one pull request each Monday, which Renovate merges once the check workflow passes",
       "matchManagers": ["bun"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "npm minor and patch updates",
+      "schedule": ["* 4-9 * * 1"],
       "automerge": true
     },
     {
