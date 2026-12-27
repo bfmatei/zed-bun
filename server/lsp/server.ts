@@ -1,8 +1,8 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readFileSync,
   rmSync,
   statSync,
   watch,
@@ -34,6 +34,7 @@ import { buildCoverageArgs, formatCoverageSummary, parseLcov } from './coverage.
 import { createDiagnosticStore } from './diagnostics.ts';
 import { parseToolFailure } from './failure.ts';
 import type { ToolFailure } from './failure.ts';
+import { openPrivateFolder, readText } from './files.ts';
 import { buildFormatArgs, buildFormatEdits } from './format.ts';
 import {
   buildFixAllAction,
@@ -51,21 +52,21 @@ import {
   buildManifestUrl,
   buildPackageDiagnostics,
   buildUpdateActions,
-  DEFAULT_REGISTRY,
   findDeclaredDependencies,
   findNewer,
   readInstalled,
-  readRegistry,
 } from './packages.ts';
-import type { Facts, Registry } from './packages.ts';
-import { isOn, readCoverageDir, readProject } from './project.ts';
+import type { Facts } from './packages.ts';
+import { findTestFolder, isOn, readCoverageDir, readProject } from './project.ts';
 import type { Project } from './project.ts';
 import { isPosition, isRange, MESSAGE_TYPE, SEVERITY } from './protocol.ts';
 import type { CodeAction, Diagnostic, Range } from './protocol.ts';
+import { DEFAULT_REGISTRY, readRegistry, readRegistrySources } from './registry.ts';
+import type { Registry } from './registry.ts';
 import { formatRunFailure, formatTestReport } from './report.ts';
 import { createConnection, logError } from './rpc.ts';
 import type { Connection } from './rpc.ts';
-import { createRunner } from './run.ts';
+import { createRunner, NOT_STARTED } from './run.ts';
 import type { Running } from './run.ts';
 import { DEFAULT_SETTINGS, isRecord, readSettings } from './settings.ts';
 import type { Settings } from './settings.ts';
@@ -108,6 +109,7 @@ const RUN_TESTS = 'bun.runTests';
 const OPEN_REPORT = 'bun.openTestReport';
 const RUN_COVERAGE = 'bun.runCoverage';
 const FIX_ALL = 'source.fixAll.bun';
+const FORMAT_METHODS = ['textDocument/formatting', 'textDocument/rangeFormatting'];
 const RELOAD_DELAY = 200;
 const AUDIT_INTERVAL = 10 * 60 * 1000;
 const PROJECT_LINT_DELAY = 1000;
@@ -137,6 +139,7 @@ export function runLanguageServer(): void {
 
   connection.listen(quit);
   process.on('SIGTERM', quit);
+  process.on('unhandledRejection', logError);
 }
 
 export function createLanguageServer(
@@ -158,7 +161,7 @@ export function createLanguageServer(
   const leftToEditor = new Map<string, number>();
   const leaveTimers = new Map<string, Timer>();
   const keptShown = new Set<string>();
-  const shownFailures = new Map<string, string>();
+  const shownFailures = new Map<string, ToolFailure>();
 
   const store = createDiagnosticStore((path, diagnostics) => {
     connection.notify('textDocument/publishDiagnostics', { uri: uriOf(path), diagnostics });
@@ -186,6 +189,8 @@ export function createLanguageServer(
   let tokenRefreshSupported = false;
   let showDocumentSupported = false;
   let versionedEditsSupported = false;
+  let formatRegistrationSupported = false;
+  let formatRegistered = false;
   let watchRegistrationSupported = false;
   let watchedByClient = false;
   const tools = { lint: false, fmt: false, check: false, noScript: false, aot: false };
@@ -193,6 +198,7 @@ export function createLanguageServer(
   let warned = '';
   let initialized = false;
   let probed = false;
+  let probeFailed = false;
   let ready: Promise<void> | undefined;
 
   const onReadyRequest = (method: string, handler: (params: unknown) => unknown): void => {
@@ -247,7 +253,7 @@ export function createLanguageServer(
   }
 
   function isolatedFolder(): string {
-    if (toolFolder === undefined) {
+    if (toolFolder === undefined || !existsSync(join(toolFolder, 'package.json'))) {
       toolFolder = mkdtempSync(join(tmpdir(), 'zed-bun-tools-'));
       writeFileSync(join(toolFolder, 'package.json'), '{}\n');
     }
@@ -260,6 +266,10 @@ export function createLanguageServer(
 
     async function usage(name: string): Promise<string> {
       const help = await runner.run([name, '--no-script', '--help'], { cwd }).outcome;
+
+      if (help?.exitCode === NOT_STARTED) {
+        throw new Error(help.stderr.trim());
+      }
 
       return help?.exitCode === 0 && help.stdout.includes(`Usage: bun ${name}`) ? help.stdout : '';
     }
@@ -311,7 +321,12 @@ export function createLanguageServer(
 
     if (!probed && (next.lint || next.bunfig || next.format || next.typecheck)) {
       ready ??= probeTools()
-        .catch(logError)
+        .catch((error: unknown) => {
+          const reason = error instanceof Error ? error.message : String(error);
+
+          probeFailed = true;
+          showMessage(MESSAGE_TYPE.error, `Bun's tools could not be started: ${reason}`);
+        })
         .then(() => {
           probed = true;
           applyFeatures();
@@ -320,7 +335,10 @@ export function createLanguageServer(
       return;
     }
 
-    warnMissingTools(next);
+    if (!probeFailed) {
+      warnMissingTools(next);
+    }
+
     next.lint &&= tools.lint;
     next.bunfig &&= tools.lint;
     next.typecheck &&= tools.check;
@@ -340,6 +358,7 @@ export function createLanguageServer(
       lintWaiting.clear();
       lintCaches.clear();
       store.clear('lint');
+      clearFailure('bun lint');
     }
 
     if (!next.lint || !settings.lint.project) {
@@ -365,6 +384,7 @@ export function createLanguageServer(
       typeDiagnostics.clear();
       store.clear('typecheck');
       store.clear('aot');
+      clearFailure('bun check');
     }
 
     if (!next.test) {
@@ -402,16 +422,13 @@ export function createLanguageServer(
       store.clear('audit');
     }
 
-    if (!next.lint && !next.typecheck) {
-      store.clear('failure');
-    }
-
     features = next;
 
     const parts = Object.entries(features).map(([name, on]) => `${name} ${onOff(on)}`);
 
     log(`bun in ${root}: ${parts.join(', ')}`);
     updateWatcher();
+    updateFormatter();
 
     if (features.lint) {
       for (const path of documents.keys()) {
@@ -461,6 +478,21 @@ export function createLanguageServer(
     } else {
       startWatcher();
     }
+  }
+
+  function updateFormatter(): void {
+    if (!formatRegistrationSupported || formatRegistered === features.format) {
+      return;
+    }
+
+    const registrations = FORMAT_METHODS.map((method) => ({ id: `zed-bun-${method}`, method }));
+
+    const request = features.format
+      ? connection.request('client/registerCapability', { registrations })
+      : connection.request('client/unregisterCapability', { unregisterations: registrations });
+
+    formatRegistered = features.format;
+    request.catch(logError);
   }
 
   async function registerWatcher(): Promise<void> {
@@ -703,23 +735,21 @@ export function createLanguageServer(
 
     coverageRun?.stop();
 
-    const directory = readCoverageDir(root);
+    const cwd = testPath === undefined ? root : findTestFolder(root, testPath);
+    const directory = readCoverageDir(cwd);
     const lcovPath = resolve(directory, 'lcov.info');
     const previous = readText(lcovPath);
 
     rmSync(lcovPath, { force: true });
 
-    const run = runner.run(buildCoverageArgs(directory, testPath), {
-      cwd: root,
-      limit: OUTPUT_LIMIT,
-    });
+    const run = runner.run(buildCoverageArgs(directory, testPath), { cwd, limit: OUTPUT_LIMIT });
 
     coverageRun = run;
 
     const label = `bun test --coverage${testPath === undefined ? '' : ` ${relative(root, testPath)}`}`;
     const end = await beginProgress(label);
     const outcome = await run.outcome;
-    const files = parseLcov(readText(lcovPath), root);
+    const files = parseLcov(readText(lcovPath), cwd);
 
     if (files.size === 0 && previous !== '') {
       restoreReport(lcovPath, previous);
@@ -832,10 +862,7 @@ export function createLanguageServer(
 
     const check = packagesCheck;
 
-    registry = readRegistry(
-      readToml(resolve(root, 'bunfig.toml')),
-      readText(resolve(root, '.npmrc')),
-    );
+    registry = readRegistry(readRegistrySources(root));
 
     const workspaces = lockfile.workspaces.map((workspace) => {
       const path = resolve(root, workspace.path, 'package.json');
@@ -886,8 +913,8 @@ export function createLanguageServer(
     const wanted = new Map<string, [string, string]>();
 
     for (const { installed } of workspaces) {
-      for (const [name, version] of installed) {
-        if (version === undefined) {
+      for (const [name, { version, asked }] of installed) {
+        if (version === undefined || !asked) {
           continue;
         }
 
@@ -939,22 +966,21 @@ export function createLanguageServer(
   }
 
   function factKey(name: string, version: string): string {
-    return `${registry.url} ${name}@${version}`;
+    return `${registry.url ?? ''} ${name}@${version}`;
   }
 
   function fetchFacts(key: string, name: string, version: string): Promise<void> {
     const known = factsFetching.get(key);
+    const { url } = registry;
 
-    if (known !== undefined) {
-      return known;
+    if (known !== undefined || url === undefined) {
+      return known ?? Promise.resolve();
     }
-
-    const asked = registry;
 
     const fetching = (async () => {
       const [tags, manifest] = await Promise.all([
-        fetchJson(buildDistTagsUrl(asked, name)),
-        fetchJson(buildManifestUrl(asked, name, version)),
+        fetchJson(buildDistTagsUrl(url, name)),
+        fetchJson(buildManifestUrl(url, name, version)),
       ]);
 
       if (tags === undefined && manifest === undefined) {
@@ -1118,9 +1144,10 @@ export function createLanguageServer(
 
     typecheckRun = undefined;
 
-    const problems = parseCheckOutput(outcome.stdout);
+    const all = parseCheckOutput(outcome.stdout);
+    const problems = all.filter((problem) => !isInDependencies(problem));
 
-    if (problems.length === 0 && outcome.exitCode !== 0) {
+    if (all.length === 0 && outcome.exitCode !== 0) {
       reportFailure('bun check', parseToolFailure(`${outcome.stdout}\n${outcome.stderr}`));
       end('could not run');
 
@@ -1148,6 +1175,10 @@ export function createLanguageServer(
       if (!next.has(path)) {
         forgetShown(path);
       }
+    }
+
+    if (all.length > problems.length) {
+      log(`bun check leaves out the type errors in node_modules: ${all.length - problems.length}`);
     }
 
     end(problems.length === 0 ? 'no type errors' : `${problems.length} type errors`);
@@ -1306,10 +1337,11 @@ export function createLanguageServer(
     testRuns.get(path)?.stop();
     reportCount += 1;
 
-    const reportPath = resolve(tmpdir(), `zed-bun-${process.pid}-${reportCount}.xml`);
+    const cwd = findTestFolder(root, path);
+    const reportPath = join(isolatedFolder(), `${reportCount}.xml`);
 
     const run = runner.run(buildTestArgs(path, reportPath, selection), {
-      cwd: root,
+      cwd,
       limit: OUTPUT_LIMIT,
     });
 
@@ -1333,7 +1365,7 @@ export function createLanguageServer(
       return;
     }
 
-    const report = parseJunit(xml, root, path);
+    const report = parseJunit(xml, cwd, path);
     const source = documents.get(path)?.text ?? readText(path);
     const context = { label, root, testPath: path, ranAt: new Date(), name, source };
     const total = report.passed + report.failed + report.skipped;
@@ -1342,7 +1374,7 @@ export function createLanguageServer(
       const failure = parseToolFailure(`${outcome.stdout}\n${outcome.stderr}`);
 
       const line =
-        failure.path !== undefined && resolve(root, failure.path) === path ? failure.line : 1;
+        failure.path !== undefined && resolve(cwd, failure.path) === path ? failure.line : 1;
 
       const start = { line: (line ?? 1) - 1, character: 0 };
 
@@ -1413,15 +1445,12 @@ export function createLanguageServer(
   }
 
   function writeReport(testPath: string, text: string, failed: boolean, asked: boolean): void {
-    const folder = resolve(tmpdir(), 'zed-bun-reports');
-
-    const reportPath = resolve(
-      folder,
-      `${basename(testPath)}-${Bun.hash(testPath).toString(36)}.md`,
-    );
+    let reportPath: string;
 
     try {
-      mkdirSync(folder, { recursive: true });
+      const folder = openPrivateFolder('zed-bun-reports');
+
+      reportPath = join(folder, `${basename(testPath)}-${Bun.hash(testPath).toString(36)}.md`);
       writeFileSync(reportPath, text);
 
       if (reports.size === 0) {
@@ -1618,14 +1647,14 @@ export function createLanguageServer(
     const declared = findDeclaredDependencies(document.text);
     const latest = new Map<string, string>();
 
-    for (const [dependency, version] of readInstalled(lockfile, workspace, declared, registry)) {
-      const known = version === undefined ? undefined : facts.get(factKey(dependency, version));
+    for (const [name, { version }] of readInstalled(lockfile, workspace, declared, registry)) {
+      const known = version === undefined ? undefined : facts.get(factKey(name, version));
 
       const newer =
         version === undefined || known === undefined ? undefined : findNewer(version, known.tags);
 
       if (newer !== undefined) {
-        latest.set(dependency, newer.version);
+        latest.set(name, newer.version);
       }
     }
 
@@ -1662,36 +1691,42 @@ export function createLanguageServer(
   }
 
   function reportFailure(tool: string, failure: ToolFailure): void {
+    const shown = shownFailures.get(tool)?.failure;
+
     log(`${tool}: ${failure.failure}`);
+    shownFailures.set(tool, failure);
+    markFailures();
 
-    if (shownFailures.get(tool) === failure.failure) {
-      return;
-    }
-
-    shownFailures.set(tool, failure.failure);
-    showMessage(MESSAGE_TYPE.warning, `${tool} could not run: ${failure.failure}`);
-
-    if (failure.path !== undefined) {
-      const start = { line: (failure.line ?? 1) - 1, character: (failure.column ?? 1) - 1 };
-
-      store.set(resolve(root, failure.path), 'failure', [
-        {
-          range: { start, end: start },
-          severity: SEVERITY.error,
-          source: tool,
-          message: failure.failure,
-        },
-      ]);
+    if (shown !== failure.failure) {
+      showMessage(MESSAGE_TYPE.warning, `${tool} could not run: ${failure.failure}`);
     }
   }
 
   function clearFailure(tool: string): void {
-    if (!shownFailures.delete(tool)) {
-      return;
+    if (shownFailures.delete(tool)) {
+      markFailures();
+    }
+  }
+
+  function markFailures(): void {
+    const marks = new Map<string, Diagnostic[]>(store.paths('failure').map((path) => [path, []]));
+
+    for (const [tool, { failure, path, line = 1, column = 1 }] of shownFailures) {
+      if (path === undefined) {
+        continue;
+      }
+
+      const file = resolve(root, path);
+      const start = { line: line - 1, character: column - 1 };
+
+      marks.set(file, [
+        ...(marks.get(file) ?? []),
+        { range: { start, end: start }, severity: SEVERITY.error, source: tool, message: failure },
+      ]);
     }
 
-    if (shownFailures.size === 0) {
-      store.clear('failure');
+    for (const [path, diagnostics] of marks) {
+      store.set(path, 'failure', diagnostics);
     }
   }
 
@@ -1748,6 +1783,12 @@ export function createLanguageServer(
 
       watchRegistrationSupported =
         watched['dynamicRegistration'] === true && watched['relativePatternSupport'] === true;
+
+      const text = isRecord(capabilities['textDocument']) ? capabilities['textDocument'] : {};
+
+      formatRegistrationSupported = [text['formatting'], text['rangeFormatting']].every(
+        (format) => isRecord(format) && format['dynamicRegistration'] === true,
+      );
     }
 
     project = readProject(root);
@@ -1759,8 +1800,9 @@ export function createLanguageServer(
         executeCommandProvider: {
           commands: [RUN_TESTS, OPEN_REPORT, RUN_COVERAGE],
         },
-        documentFormattingProvider: true,
-        documentRangeFormattingProvider: true,
+        ...(formatRegistrationSupported
+          ? {}
+          : { documentFormattingProvider: true, documentRangeFormattingProvider: true }),
         semanticTokensProvider: {
           legend: { tokenTypes: [...TOKEN_TYPES], tokenModifiers: [] },
           full: true,
@@ -2131,24 +2173,8 @@ async function fetchJson(url: string): Promise<unknown> {
   }
 }
 
-function readToml(path: string): unknown {
-  try {
-    return Bun.TOML.parse(readText(path));
-  } catch {
-    return undefined;
-  }
-}
-
 function isPackageJson(path: string): boolean {
   return basename(path) === 'package.json';
-}
-
-function readText(path: string): string {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return '';
-  }
 }
 
 function onOff(value: boolean): string {

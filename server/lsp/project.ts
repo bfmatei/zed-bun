@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 
 import { isRecord } from './settings.ts';
 import type { Toggle } from './settings.ts';
@@ -35,6 +35,20 @@ export function readProject(root: string): Project {
   };
 }
 
+export function findTestFolder(root: string, path: string): string {
+  let folder = dirname(path);
+
+  while (folder.startsWith(`${root}${sep}`)) {
+    if (readTableConfig(folder, 'test')) {
+      return folder;
+    }
+
+    folder = dirname(folder);
+  }
+
+  return root;
+}
+
 export function readCoverageDir(root: string): string {
   const fallback = join(root, 'coverage');
   const text = readText(join(root, 'bunfig.toml'));
@@ -65,7 +79,7 @@ function readPackageManager(root: string): string {
   return typeof value === 'string' ? value : '';
 }
 
-function readTableConfig(root: string, table: 'lint' | 'fmt'): boolean {
+function readTableConfig(root: string, table: 'lint' | 'fmt' | 'test'): boolean {
   const text = readText(join(root, 'bunfig.toml'));
 
   if (text === undefined) {

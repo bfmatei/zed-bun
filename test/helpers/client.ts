@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 
 import { createFramer, formatFrame } from '../../server/wire.ts';
 
+import { createEnvironment } from './fixture.ts';
+import type { Environment } from './fixture.ts';
 import { isRecord } from './read.ts';
 
 export type Message = Record<string, unknown> & { id?: number; method?: string; params?: unknown };
@@ -81,9 +83,13 @@ export function createInbox(
   };
 }
 
-export function createClient(command: string[], cwd: string): Client {
+export function createClient(
+  command: string[],
+  cwd: string,
+  env: Environment = createEnvironment(),
+): Client {
   const [program = 'bun', ...args] = command;
-  const child = spawn(program, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(program, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   let errors = '';
 
   const send = (message: Record<string, unknown>): void => {

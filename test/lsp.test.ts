@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { createProject } from './helpers/fixture.ts';
+import { createEnvironment, createProject } from './helpers/fixture.ts';
 import {
   actionsIn,
   BUN_PROJECT,
@@ -382,6 +382,45 @@ test.skipIf(!HAS_AOT)(
   30_000,
 );
 
+test.skipIf(!HAS_CHECK)(
+  "a dependency's type errors are left out, and the project's shown",
+  async () => {
+    const root = createProject({
+      ...BUN_PROJECT,
+      'bunfig.toml': '',
+      'node_modules/dep/package.json': '{ "name": "dep", "main": "index.ts" }',
+      'node_modules/dep/index.ts': "export const wrong: number = 'one';\n",
+      'src/types.ts': "import { wrong } from 'dep';\n\nexport const total: string = wrong;\n",
+    });
+
+    await start(root, { ...QUIET, typecheck: { enabled: true } });
+
+    const own = await published(
+      pathToFileURL(join(root, 'src/types.ts')).href,
+      (params) => params.diagnostics.length > 0,
+    );
+
+    expect(own.diagnostics.map((diagnostic) => diagnostic.range.start.line)).toEqual([2]);
+
+    const left = await connected().waitFor(
+      (message) =>
+        message.method === 'window/logMessage' &&
+        textAt(message.params, 'message').includes('node_modules'),
+    );
+
+    expect(textAt(left.params, 'message')).toEqual(
+      'bun check leaves out the type errors in node_modules: 1',
+    );
+
+    expect(
+      connected()
+        .messages.map(diagnosticsOf)
+        .filter((params) => params?.uri.includes('node_modules') === true),
+    ).toEqual([]);
+  },
+  30_000,
+);
+
 test('only the built-in formatter can change a file or a selection', async () => {
   const root = createProject({ ...BUN_PROJECT, 'bunfig.toml': '[fmt]\nsingleQuote = true\n' });
 
@@ -406,6 +445,55 @@ test('only the built-in formatter can change a file or a selection', async () =>
 
   expect(await Bun.file(join(root, 'ran')).exists()).toEqual(false);
 }, 30_000);
+
+test.skipIf(!HAS_FMT)(
+  'the formatter is offered to the editor only while the project has one',
+  async () => {
+    const root = createProject({ ...BUN_PROJECT, 'bunfig.toml': '[test]\n' });
+    const bunfig = join(root, 'bunfig.toml');
+    const dynamic = { dynamicRegistration: true };
+
+    const initialized = await start(root, QUIET, {
+      workspace: { didChangeWatchedFiles: { ...dynamic, relativePatternSupport: true } },
+      textDocument: { formatting: dynamic, rangeFormatting: dynamic },
+    });
+
+    const provided = at(initialized, 'result', 'capabilities');
+
+    expect(at(provided, 'documentFormattingProvider')).toEqual(undefined);
+    expect(at(provided, 'documentRangeFormattingProvider')).toEqual(undefined);
+
+    const formatters = ['textDocument/formatting', 'textDocument/rangeFormatting'].map(
+      (method) => ({ id: `zed-bun-${method}`, method }),
+    );
+
+    const change = (text: string): void => {
+      writeFileSync(bunfig, text);
+
+      notify('workspace/didChangeWatchedFiles', {
+        changes: [{ uri: pathToFileURL(bunfig).href, type: 2 }],
+      });
+    };
+
+    change('[fmt]\n');
+
+    const on = await connected().waitFor(
+      (message) =>
+        message.method === 'client/registerCapability' &&
+        listAt(message.params, 'registrations').length === formatters.length,
+    );
+
+    expect(on.params).toEqual({ registrations: formatters });
+    change('[test]\n');
+
+    const off = await connected().waitFor(
+      (message) => message.method === 'client/unregisterCapability',
+    );
+
+    expect(off.params).toEqual({ unregisterations: formatters });
+  },
+  30_000,
+);
 
 test('Bun Shell gets its tokens and coverage is written where bun test writes it', async () => {
   const root = createProject({
@@ -575,6 +663,215 @@ test('package.json shows what the install lacks, what is deprecated and what is 
   } finally {
     await registry.stop(true);
   }
+}, 30_000);
+
+function serveRegistry(asked: string[]): Bun.Server<undefined> {
+  return Bun.serve({
+    port: 0,
+    fetch(request) {
+      asked.push(decodeURIComponent(new URL(request.url).pathname));
+
+      return Response.json({ latest: '9.0.0' });
+    },
+  });
+}
+
+test("a package from the user's private registry is never named to the public one", async () => {
+  const publicly: string[] = [];
+  const privately: string[] = [];
+  const open = serveRegistry(publicly);
+  const corp = serveRegistry(privately);
+
+  try {
+    const home = createProject({
+      '.npmrc': `registry=http://127.0.0.1:${open.port}/\n@acme:registry=http://127.0.0.1:${corp.port}/\n`,
+    });
+
+    const dependencies = { '@acme/scoped': '1.0.0', minimist: '1.2.0', secret: '1.0.0' };
+
+    const root = createProject({
+      'package.json': JSON.stringify({ name: 'fixture', dependencies }, null, 2),
+      'bun.lock': JSON.stringify({
+        lockfileVersion: 1,
+        workspaces: { '': { name: 'fixture', dependencies } },
+        packages: {
+          '@acme/scoped': ['@acme/scoped@1.0.0', '', {}, 'sha'],
+          minimist: ['minimist@1.2.0', '', {}, 'sha'],
+          secret: ['secret@1.0.0', `http://127.0.0.1:${corp.port}/secret-1.0.0.tgz`, {}, 'sha'],
+        },
+      }),
+    });
+
+    await start(
+      root,
+      { typecheck: { enabled: false }, lint: { enabled: false }, audit: { enabled: false } },
+      {},
+      createEnvironment({ HOME: home }),
+    );
+
+    const found = await published(
+      pathToFileURL(join(root, 'package.json')).href,
+      (params) => params.diagnostics.length > 0,
+    );
+
+    expect(found.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      '9.0.0 is the latest version; 1.2.0 is installed.',
+    ]);
+
+    expect(publicly.toSorted()).toEqual(['/-/package/minimist/dist-tags', '/minimist/1.2.0']);
+    expect(privately).toEqual([]);
+  } finally {
+    await Promise.all([open.stop(true), corp.stop(true)]);
+  }
+}, 30_000);
+
+test('a tool that cannot start is reported, and the server goes on', async () => {
+  const root = createProject(BUN_PROJECT);
+
+  await start(root, { ...QUIET, lint: { enabled: false } });
+  renameSync(root, `${root}-moved`);
+
+  await request('workspace/executeCommand', {
+    command: 'bun.runTests',
+    arguments: [pathToFileURL(join(root, 'tests/math.test.ts')).href],
+  });
+
+  const shown = await connected().waitFor((message) => message.method === 'window/showMessage');
+
+  expect(textAt(shown.params, 'message')).toEqual(
+    `bun test tests/math.test.ts: error: ${root} is no longer there`,
+  );
+
+  expect(at(await request('shutdown', null), 'result')).toEqual(null);
+}, 30_000);
+
+test.skipIf(!HAS_LINT)(
+  'the place where a tool stopped moves with the text, and is announced once',
+  async () => {
+    const broken = '[lint.rules]\neqeqeq = \n';
+    const root = createProject({ ...BUN_PROJECT, 'bunfig.toml': broken });
+    const bunfig = join(root, 'bunfig.toml');
+    const uri = pathToFileURL(bunfig).href;
+
+    await start(root, QUIET, {
+      workspace: {
+        didChangeWatchedFiles: { dynamicRegistration: true, relativePatternSupport: true },
+      },
+    });
+
+    const first = await published(uri, (params) => params.diagnostics.length > 0);
+    const line = first.diagnostics[0]?.range.start.line ?? -1;
+
+    expect(line >= 0).toEqual(true);
+    writeFileSync(bunfig, `\n\n\n${broken}`);
+    notify('workspace/didChangeWatchedFiles', { changes: [{ uri, type: 2 }] });
+
+    const moved = await published(
+      uri,
+      (params) => params.diagnostics[0]?.range.start.line === line + 3,
+    );
+
+    expect(moved.diagnostics).toHaveLength(1);
+
+    expect(
+      connected().messages.filter((message) => message.method === 'window/showMessage'),
+    ).toHaveLength(1);
+  },
+  30_000,
+);
+
+test("a test run reads the project's .env.test, as in a terminal", async () => {
+  const root = createProject({
+    ...BUN_PROJECT,
+    '.env': 'TARGET=development\n',
+    '.env.test': 'TARGET=test\n',
+    'tests/env.test.ts': `import { expect, test } from 'bun:test';
+
+test('reads .env.test', () => {
+  expect(process.env['TARGET']).toBe('test');
+});
+`,
+  });
+
+  await start(root, QUIET);
+
+  await request('workspace/executeCommand', {
+    command: 'bun.runTests',
+    arguments: [pathToFileURL(join(root, 'tests/env.test.ts')).href],
+  });
+
+  const summary = await connected().waitFor(
+    (message) =>
+      message.method === 'window/logMessage' &&
+      textAt(message.params, 'message').startsWith('bun test tests/env.test.ts'),
+  );
+
+  expect(textAt(summary.params, 'message')).toEqual(
+    'bun test tests/env.test.ts: 1 passed, 0 failed',
+  );
+}, 30_000);
+
+function testIn(place: string): string {
+  return `import { expect, test } from 'bun:test';
+
+test('is set up', () => {
+  expect(process.env['PLACE']).toBe('${place}');
+});
+
+test('fails', () => {
+  expect(1).toBe(2);
+});
+`;
+}
+
+test("a workspace package's tests run with its own [test] settings, others with the root's", async () => {
+  const root = createProject({
+    'package.json': JSON.stringify({ name: 'fixture', workspaces: ['packages/*'] }),
+    'bunfig.toml': '[test]\npreload = ["./setup.ts"]\n',
+    'setup.ts': "process.env['PLACE'] = 'root';\n",
+    'packages/own/package.json': '{ "name": "own" }',
+    'packages/own/bunfig.toml': '[test]\npreload = ["./setup.ts"]\ncoverageDir = "cov"\n',
+    'packages/own/setup.ts': "process.env['PLACE'] = 'own';\n",
+    'packages/own/tests/a.test.ts': testIn('own'),
+    'packages/own/tests/b.test.ts': "import { test } from 'bun:test';\n\ntest('runs', () => {});\n",
+    'packages/plain/package.json': '{ "name": "plain" }',
+    'packages/plain/bunfig.toml': '[install]\nexact = true\n',
+    'packages/plain/tests/a.test.ts': testIn('root'),
+  });
+
+  await start(root, QUIET);
+
+  const own = pathToFileURL(join(root, 'packages/own/tests/a.test.ts')).href;
+  const plain = pathToFileURL(join(root, 'packages/plain/tests/a.test.ts')).href;
+
+  await Promise.all(
+    [own, plain].map((uri) =>
+      request('workspace/executeCommand', { command: 'bun.runTests', arguments: [uri] }),
+    ),
+  );
+
+  const failures = await Promise.all(
+    [own, plain].map((uri) => published(uri, (params) => params.diagnostics.length > 0)),
+  );
+
+  const failureLine = HAS_FRAMES ? 7 : 6;
+
+  expect(
+    failures.map(({ diagnostics }) => diagnostics.map(({ range }) => range.start.line)),
+  ).toEqual([[failureLine], [failureLine]]);
+
+  await request('workspace/executeCommand', {
+    command: 'bun.runCoverage',
+    arguments: [pathToFileURL(join(root, 'packages/own/tests/b.test.ts')).href],
+  });
+
+  const covered = await connected().waitFor(
+    (message) =>
+      message.method === 'window/showMessage' &&
+      textAt(message.params, 'message').startsWith('bun test --coverage'),
+  );
+
+  expect(textAt(covered.params, 'message')).toEndWith('Written to packages/own/cov/lcov.info.');
 }, 30_000);
 
 test("a describe block's run marks each of its failing tests, and a test in it runs by its whole name", async () => {

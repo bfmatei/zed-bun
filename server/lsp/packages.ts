@@ -1,13 +1,15 @@
-import { DEPENDENCY_FIELDS, findInstalledVersion } from './audit.ts';
+import { DEPENDENCY_FIELDS, findInstalled } from './audit.ts';
 import type { Lockfile, Workspace } from './audit.ts';
 import { SEVERITY } from './protocol.ts';
 import type { CodeAction, Diagnostic, Range, TextEdit } from './protocol.ts';
-import { isRecord } from './settings.ts';
+import { isServedBy } from './registry.ts';
+import type { Registry } from './registry.ts';
 import { createLineStarts, positionAt, rangesOverlap } from './text.ts';
 
 export interface Declared {
   name: string;
   range: string;
+  peer: boolean;
   keyStart: number;
   keyEnd: number;
   valueStart: number;
@@ -19,17 +21,16 @@ export interface Facts {
   deprecated: string | undefined;
 }
 
-export interface Registry {
-  url: string;
-  privateScopes: Set<string>;
+export interface Installed {
+  version: string | undefined;
+  allowed: boolean;
+  asked: boolean;
 }
-
-export const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
 
 const NOT_REGISTRY =
   /^(?:workspace:|file:|link:|portal:|catalog:|npm:|git|github:|https?:|\.|\/|~\/)|\/[^/]*#?/;
 
-const SIMPLE_RANGE = /^([~^=]?)v?\d+(?:\.\d+){0,2}(?:-[\w.-]+)?$/;
+const SIMPLE_RANGE = /^([~^=]?)v?(\d+(?:\.\d+){0,2})(?:-[\w.-]+)?$/;
 const REGISTRY_VERSION = /^\d+\.\d+\.\d+(?:[-+][\w.+-]*)?$/;
 
 export function findDeclaredDependencies(text: string): Declared[] {
@@ -62,6 +63,7 @@ export function findDeclaredDependencies(text: string): Declared[] {
       declared.push({
         name,
         range,
+        peer: field === 'peerDependencies',
         keyStart,
         keyEnd: keyStart + name.length + 2,
         valueStart: valueEnd - range.length,
@@ -84,42 +86,30 @@ export function isFromRegistry(dependency: Declared, registry: Registry): boolea
 }
 
 export function buildUpdatedRange(range: string, version: string): string | undefined {
-  const match = SIMPLE_RANGE.exec(range.trim());
+  const [match, sign = '', numbers = ''] = SIMPLE_RANGE.exec(range.trim()) ?? [];
 
-  return match === null ? undefined : `${match[1] ?? ''}${version}`;
+  if (match === undefined) {
+    return undefined;
+  }
+
+  const precision = numbers.split('.').length;
+  const kept = version.split('.').slice(0, precision).join('.');
+
+  if (precision < 3 && !version.includes('-') && kept !== numbers) {
+    return `${sign}${kept}`;
+  }
+
+  return precision === 3 || version.includes('-') || /[~^]/.test(sign)
+    ? `${sign}${version}`
+    : undefined;
 }
 
-export function readRegistry(bunfig: unknown, npmrc: string): Registry {
-  const install = isRecord(bunfig) && isRecord(bunfig['install']) ? bunfig['install'] : {};
-  const configured = install['registry'];
-
-  const url =
-    typeof configured === 'string'
-      ? configured
-      : isRecord(configured) && typeof configured['url'] === 'string'
-        ? configured['url']
-        : (/^\s*registry\s*=\s*(\S+)/m.exec(npmrc)?.[1] ?? DEFAULT_REGISTRY);
-
-  const scopes = isRecord(install['scopes']) ? Object.keys(install['scopes']) : [];
-
-  const npmrcScopes = [...npmrc.matchAll(/^\s*(@[\w.-]+):registry\s*=/gm)].map(
-    (match) => match[1] ?? '',
-  );
-
-  return {
-    url: url.replace(/\/+$/, ''),
-    privateScopes: new Set(
-      [...scopes, ...npmrcScopes].map((scope) => (scope.startsWith('@') ? scope : `@${scope}`)),
-    ),
-  };
+export function buildDistTagsUrl(registryUrl: string, name: string): string {
+  return `${registryUrl}/-/package/${encodeURIComponent(name).replace(/^%40/, '@')}/dist-tags`;
 }
 
-export function buildDistTagsUrl(registry: Registry, name: string): string {
-  return `${registry.url}/-/package/${encodeURIComponent(name).replace(/^%40/, '@')}/dist-tags`;
-}
-
-export function buildManifestUrl(registry: Registry, name: string, version: string): string {
-  return `${registry.url}/${encodeURIComponent(name).replace(/^%40/, '@')}/${encodeURIComponent(version)}`;
+export function buildManifestUrl(registryUrl: string, name: string, version: string): string {
+  return `${registryUrl}/${encodeURIComponent(name).replace(/^%40/, '@')}/${encodeURIComponent(version)}`;
 }
 
 export function findNewer(
@@ -161,7 +151,7 @@ export function isNewer(candidate: string, installed: string): boolean {
 export function buildPackageDiagnostics(
   text: string,
   declared: Declared[],
-  installed: Map<string, string | undefined>,
+  installed: Map<string, Installed>,
   readFacts: (name: string, version: string) => Facts | undefined,
   showOutdated: boolean,
 ): Diagnostic[] {
@@ -175,11 +165,13 @@ export function buildPackageDiagnostics(
   const diagnostics: Diagnostic[] = [];
 
   for (const dependency of declared) {
-    if (!installed.has(dependency.name)) {
+    const found = installed.get(dependency.name);
+
+    if (found === undefined) {
       continue;
     }
 
-    const version = installed.get(dependency.name);
+    const { version } = found;
 
     if (version === undefined) {
       diagnostics.push({
@@ -192,7 +184,7 @@ export function buildPackageDiagnostics(
       continue;
     }
 
-    if (!satisfies(version, dependency.range)) {
+    if (!found.allowed) {
       diagnostics.push({
         range: at(dependency.valueStart, dependency.valueEnd),
         severity: SEVERITY.warning,
@@ -295,22 +287,35 @@ export function readInstalled(
   workspace: Workspace,
   declared: Declared[],
   registry: Registry,
-): Map<string, string | undefined> {
+): Map<string, Installed> {
   const workspaces = new Set(lockfile.workspaces.map((candidate) => candidate.name));
-  const installed = new Map<string, string | undefined>();
+  const installed = new Map<string, Installed>();
 
   for (const dependency of declared) {
-    if (!isFromRegistry(dependency, registry) || workspaces.has(dependency.name)) {
+    const { name, range } = dependency;
+
+    if (!isFromRegistry(dependency, registry) || workspaces.has(name)) {
       continue;
     }
 
-    const version = findInstalledVersion(lockfile, workspace, dependency.name);
+    const locked = findInstalled(lockfile, workspace, name);
+    const version = locked?.version;
 
     if (version !== undefined && !REGISTRY_VERSION.test(version)) {
       continue;
     }
 
-    installed.set(dependency.name, version);
+    const satisfied = version !== undefined && satisfies(version, range);
+
+    if (!satisfied && dependency.peer && workspace.peers.get(name) === range) {
+      continue;
+    }
+
+    installed.set(name, {
+      version,
+      allowed: satisfied || lockfile.overrides.has(name),
+      asked: locked?.name === name && isServedBy(registry, locked.tarball),
+    });
   }
 
   return installed;

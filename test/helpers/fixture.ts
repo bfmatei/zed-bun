@@ -15,6 +15,23 @@ export function createProject(files: Record<string, string>): string {
   return root;
 }
 
+export type Environment = Record<string, string | undefined>;
+
+export function createEnvironment(extra: Environment = {}): Environment {
+  return {
+    ...process.env,
+    NODE_ENV: undefined,
+    HOME: mkdtempSync(join(tmpdir(), 'zed-bun-home-')),
+    XDG_CONFIG_HOME: undefined,
+    NPM_CONFIG_USERCONFIG: undefined,
+    npm_config_userconfig: undefined,
+    BUN_CONFIG_REGISTRY: undefined,
+    NPM_CONFIG_REGISTRY: undefined,
+    npm_config_registry: undefined,
+    ...extra,
+  };
+}
+
 export function createServerCommand(mode: 'lsp' | 'dap'): string[] {
   const folder = mkdtempSync(join(tmpdir(), 'zed-bun-dist-'));
   const script = join(folder, 'zed-bun.js');
@@ -23,5 +40,5 @@ export function createServerCommand(mode: 'lsp' | 'dap'): string[] {
   cpSync(DIST, script);
   writeFileSync(config, '');
 
-  return [process.execPath, `--config=${config}`, script, mode];
+  return [process.execPath, '--no-env-file', `--config=${config}`, script, mode];
 }

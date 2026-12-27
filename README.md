@@ -19,7 +19,7 @@ Use Bun 1.5.0 or later for every feature. [Earlier stable releases](#requirement
 
 ### Tests
 
-- **Run a test, a describe block or a file** from the code actions inside it. Each failing `expect` is marked with its message, in the file and in the Project Diagnostics panel. A run of some tests leaves the others' results as they were.
+- **Run a test, a describe block or a file** from the code actions inside it. Each failing `expect` is marked with its message, in the file and in the Project Diagnostics panel. A run of some tests leaves the others' results as they were. In a workspace, a file runs from the nearest folder whose `bunfig.toml` has a `[test]` table, so that its `preload` and other settings apply, and from the project's root when there is none.
 - **A test report.** **Open the test report** shows the last run in a Markdown tab: every test under its describe blocks with its result and time, then each failure with its message, expected and received as a diff, a link to its line, and the test's code with the failing line marked. `test.openReport` can open it after every run or after a failure.
 - **Coverage.** **Run the tests in this file with coverage**, or **Run all the tests with coverage**, runs `bun test --coverage` and gives the share of lines that ran. It writes `lcov.info` where `bun test --coverage` always does, `coverage/` or the `[test] coverageDir` of `bunfig.toml`, so [Coverage LSP](https://github.com/fargies/coverage-lsp), from Zed's extensions, colours the lines that ran and those that did not. A run that covers nothing says why and leaves the last `lcov.info` in place.
 
@@ -51,13 +51,15 @@ Use Bun 1.5.0 or later for every feature. [Earlier stable releases](#requirement
 
 ![Bun Shell commands, flags, strings, variables and operators coloured inside $`...`](docs/screenshots/bun-shell.png)
 
-Every part turns itself on where it fits, as `"auto"` in the settings, and the extension does nothing outside a Bun project: one with a `bun.lock`, a `bun.lockb`, a `bunfig.toml` or a `packageManager` naming Bun.
+Every part turns itself on where it fits, as `"auto"` in the settings. Outside a Bun project the server waits idle: it runs no tool and watches no file. A Bun project is one with a `bun.lock`, a `bun.lockb`, a `bunfig.toml` or a `packageManager` naming Bun.
 
 ## Requirements
 
 - **Zed 0.205 or later**, for version 0.7.0 of the extension API. The Bun Shell colours need a Zed with the `semantic_tokens` setting.
-- **Bun 1.3.13 or later**, on the `PATH` of your login shell or named in `lsp.bun.binary.path`.
+- **Bun 1.3.13 or later**, on the `PATH` of your login shell or named in `lsp.bun.settings.runtime.path`.
+- **Zed's TOML extension** for anything in `bunfig.toml`: Zed has no TOML language without it, so it starts no server for the file.
 - **A text `bun.lock`** for the audit and the dependency checks. A binary `bun.lockb` is not read.
+- **macOS or Linux.** The tests run on Linux for every change, and the extension is developed on macOS. Windows has not been tried.
 
 | First stable Bun | Features added                                                                         |
 | ---------------- | -------------------------------------------------------------------------------------- |
@@ -71,16 +73,16 @@ On Bun 1.3, failures point to the test declaration. If a project asks for a tool
 
 ## Installation
 
-To try the current source, follow [Development](#development). You can test it in Zed before a release or a registry listing.
+Open Zed's extensions page with **zed: extensions**, search for **Bun** and choose **Install**. On first use the extension downloads its language server and debug adapter, one JavaScript file, and keeps it.
 
-On macOS you can install a [published release](https://github.com/bfmatei/zed-bun/releases) directly. Install the Rust toolchain in [Development](#development), then run these commands from a clone of this repository. Replace `vX.Y.Z` with a tag that has a `zed-bun.js` asset.
+Until the extension is listed there, or to try a version before it is, install a [published release](https://github.com/bfmatei/zed-bun/releases) on macOS. Install the Rust toolchain in [Development](#development), then run these commands from a clone of this repository. Replace `vX.Y.Z` with a tag that has a `zed-bun.js` asset.
 
 ```sh
 git fetch --tags
 bun run install:zed vX.Y.Z
 ```
 
-The installer builds the extension from that tag. On first use the extension downloads the matching language server and debug adapter in one JavaScript file and caches it. Run the installer again to update a manual installation. You can uninstall it from Zed's extensions list.
+The installer builds the extension from that tag. Zed does not update an extension installed this way, so run the installer again for each release. You can uninstall it from Zed's extensions page. To run the current source, follow [Development](#development).
 
 ## Getting started
 
@@ -136,13 +138,10 @@ Everything is under `lsp.bun`, in Zed's settings or a project's `.zed/settings.j
 {
   "lsp": {
     "bun": {
-      // The Bun that runs the server and the debugger, and the tools they start. Without it, the
-      // first bun on the PATH of the project's shell.
-      // "binary": { "path": "/opt/homebrew/bin/bun" },
       "settings": {
-        // A bundle built from this repository, in place of the downloaded one: for working on the
-        // extension. dap.Bun.binary does the same for the debug adapter alone.
-        // "server": { "path": "/path/to/zed-bun/dist/zed-bun.js" },
+        // The Bun that runs the server and the debugger, and the tools they start, as an absolute
+        // path. Without it, the first bun on the PATH of the project's shell.
+        // "runtime": { "path": "/opt/homebrew/bin/bun" },
         // "auto" turns a part on where it fits: lint where bunfig.toml has a [lint] table, the
         // type check where there is a tsconfig.json, and tests in any Bun project.
         "lint": {
@@ -200,6 +199,8 @@ Everything is under `lsp.bun`, in Zed's settings or a project's `.zed/settings.j
 }
 ```
 
+Leave `lsp.bun.binary.path` out: with it, Zed starts that program as the language server in place of the extension's own command. Only [Development](#development) needs it.
+
 A project that compiles `src/cli.ts` and `src/server.ts` with `bun compile` would set:
 
 ```jsonc
@@ -252,9 +253,9 @@ Scenarios of your own go in `.zed/debug.json`:
 ## Network and trust
 
 - **Downloads.** The extension downloads its bundle from this repository's GitHub releases, once for each version.
-- **The npm registry.** `bun audit` sends the project's dependencies to the registry's audit service. The dependency checks ask the registry for each dependency's dist-tags and for the manifest of its installed version. They ask the registry `bunfig.toml` or `.npmrc` names, without credentials, so a registry that needs them answers nothing. They never ask about the packages of a scope with a registry of its own, nor about a dependency `bun.lock` takes from a workspace, a path, git or a URL, whatever its range in `package.json`.
+- **The npm registry.** `bun audit` sends the names and versions of the packages in `bun.lock` to the registry's audit service, and those of a scope with a registry of its own to that registry, as it does in a terminal. The dependency checks ask for each dependency's dist-tags and for the manifest of its installed version. They ask the registry that `bun install` uses, by the same `.npmrc`, `bunfig.toml` and environment variables, yours as well as the project's, and send no credentials, so a registry that needs them answers nothing. They never ask about the packages of a scope with a registry of its own, nor about a dependency that `bun.lock` takes from another registry, a workspace, a path, git or a URL, whatever its range in `package.json`.
 - **Project code runs.** `bun lint` loads the plugins the project's configuration names, and `bun test` runs its tests. Zed starts no language server in a folder you have not trusted, so none of this happens before you do.
-- **Files in the project.** The coverage actions write `lcov.info` to the project's coverage folder, as `bun test --coverage` does. Zed gives the extension a folder for the bundle and its empty `bunfig.toml`. Test reports and the empty `package.json` used to detect Bun's tools go in the system's temporary folder.
+- **Files.** The coverage actions write `lcov.info` to the project's coverage folder, as `bun test --coverage` does. Zed gives the extension a folder for the bundle and its empty `bunfig.toml`. Test reports, and the empty `package.json` used to detect Bun's tools, go in folders of the system's temporary one that only you can read.
 
 ## Known limitations
 
@@ -277,7 +278,7 @@ And from the extension itself:
 
 ## How it works
 
-Zed loads the Rust in `src/` as WebAssembly. It downloads the bundle of `server/` and runs it with Bun twice: `lsp` for the language server and `dap` for the debug adapter, both with an empty `bunfig.toml` of their own, so a broken one in the project cannot stop them. The language server runs `bun lint`, `bun check`, `bun test`, `bun audit` and `bun fmt` in the project, which read the project's `bunfig.toml` as they always do. It asks Zed to watch the project's source and configuration files, so a change made outside Zed, a `git checkout` or an agent's edit, starts the checks again, and every tool it started stops when it does. The debug adapter is Bun's own, copied into `vendor/bun/`.
+Zed loads the Rust in `src/` as WebAssembly. It downloads the bundle of `server/` and runs it with Bun twice: `lsp` for the language server and `dap` for the debug adapter, both with an empty `bunfig.toml` of their own, so a broken one in the project cannot stop them, and without the project's `.env` files, so that each command loads its own, as `bun test` loads `.env.test`. The language server runs `bun lint`, `bun check`, `bun test`, `bun audit` and `bun fmt` in the project, which read the project's `bunfig.toml` as they always do. It asks Zed to watch the project's source and configuration files, so a change made outside Zed, a `git checkout` or an agent's edit, starts the checks again, and every tool it started stops when it does. The debug adapter is Bun's own, copied into `vendor/bun/`.
 
 ## Development
 
@@ -291,16 +292,28 @@ bun run check:rust                # Rust formatting, tests and the WebAssembly b
 bun run playground /some/folder   # use a new folder for the sample project
 ```
 
-Before opening the playground in Zed, add `server` alongside `typecheck` under `lsp.bun.settings` in the playground's `.zed/settings.json`. Use the absolute path to the bundle you just built. Both the language server and the debugger will use it.
+Run **zed: install dev extension** and select the root of this repository, which takes the place of an installed copy. Then open the playground in Zed, trust it and follow its `CHECKLIST.md`. Its `.zed/settings.json` runs the bundle you just built, for the language server and the debugger, and turns on tracing in `.trace/`. With `--release` after the folder, the playground leaves the bundle to the extension, which downloads the one of its release.
+
+To run your own bundle in another project, add this to its `.zed/settings.json`, with the paths on your machine:
 
 ```jsonc
 {
-  "server": { "path": "/path/to/zed-bun/dist/zed-bun.js" },
-  "typecheck": { "aot": ["src/entry.ts"] },
+  "lsp": {
+    "bun": {
+      "binary": {
+        "path": "/opt/homebrew/bin/bun",
+        "arguments": [
+          "--no-env-file",
+          "--config=/dev/null",
+          "/path/to/zed-bun/dist/zed-bun.js",
+          "lsp",
+        ],
+      },
+    },
+  },
+  "dap": { "Bun": { "binary": "/path/to/zed-bun/dist/zed-bun.js" } },
 }
 ```
-
-Run **zed: install dev extension** and select the root of this repository. Open the playground in Zed and follow its `CHECKLIST.md`. The playground turns on tracing in `.trace/`. Remove the `server` setting to try the matching release once it has been published.
 
 The automated tests start the bundle as Zed does. `test/lsp.test.ts` talks to the language server in a temporary Bun project. `test/dap.test.ts` stops at a breakpoint in a script and in a test.
 
@@ -313,11 +326,12 @@ To try an older runtime, build with the development Bun first, then run `/path/t
 1. Set the version in `package.json`, `Cargo.toml` and `extension.toml`, and update `CHANGELOG.md`. Run `bun run check` and `bun run check:rust`. Include the updated `Cargo.lock` in the commit.
 2. Test that exact commit in Zed as a dev extension using the playground above.
 3. Push the tag `v<version>` at the tested commit. Wait for the release workflow and verify that the GitHub release includes `zed-bun.js`.
-4. Follow [Zed's contribution guidelines](https://github.com/zed-industries/extensions/blob/main/CONTRIBUTING.md) to submit the tested commit and version to the registry.
+4. Test the release in a playground made with `--release`. Once a version is in Zed's registry, a fix needs a new one: Zed keeps the bundle it downloaded for a version.
+5. Follow [Zed's contribution guidelines](https://github.com/zed-industries/extensions/blob/main/CONTRIBUTING.md) to submit the tested commit and version to the registry.
 
 ## Credits
 
-The debug adapter is Bun's, from the `bun-debug-adapter-protocol` and `bun-inspector-protocol` packages of [oven-sh/bun](https://github.com/oven-sh/bun), under Bun's licence in `vendor/bun/LICENSE.md`.
+The debug adapter is Bun's, from the `bun-debug-adapter-protocol` and `bun-inspector-protocol` packages of [oven-sh/bun](https://github.com/oven-sh/bun), under Bun's licence in `vendor/bun/LICENSE.md`. It reads source maps with [source-map-js](https://github.com/7rulnik/source-map-js), under the BSD 3-Clause licence. The end of `zed-bun.js` holds the licences of everything in it.
 
 ## Licence
 

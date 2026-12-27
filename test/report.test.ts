@@ -84,7 +84,7 @@ test('a report lists every test, then each failure as a diff with its code', () 
 
 ### maths > subtracts
 
-[tests/math.test.ts:8:5](file:///p/tests/math.test.ts)
+[tests/math.test.ts:8:5](/p/tests/math.test.ts:8:5)
 
 \`\`\`diff
 expect(received).toBe(expected)

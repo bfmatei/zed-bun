@@ -111,6 +111,66 @@ test('a package installed in two versions counts only where the version is vulne
   );
 });
 
+test('what a folder or a git repository brings in is followed too', () => {
+  const lockfile = readLockfile(`{
+    "workspaces": { "": { "dependencies": { "local": "file:../local", "remote": "corp/remote" } } },
+    "packages": {
+      "local": ["local@file:../local", { "dependencies": { "minimist": "1.2.0" } }],
+      "remote": ["remote@git+ssh://git@example.com/remote#abc", { "dependencies": { "minimist": "1.2.0" } }, "abc"],
+      "minimist": ["minimist@1.2.0", "", {}, "sha512-a"],
+    }
+  }`);
+
+  const [workspace] = lockfile?.workspaces ?? [];
+
+  if (lockfile === undefined || workspace === undefined) {
+    throw new Error('no lockfile');
+  }
+
+  const advisories = new Map([
+    ['minimist', [ANY_VERSION]],
+    ['remote', [ANY_VERSION]],
+  ]);
+
+  expect(findExposures(lockfile, workspace, advisories)).toEqual(
+    new Map([
+      ['local', [{ name: 'minimist', advisories: [ANY_VERSION] }]],
+      [
+        'remote',
+        [
+          { name: 'minimist', advisories: [ANY_VERSION] },
+          { name: 'remote', advisories: [ANY_VERSION] },
+        ],
+      ],
+    ]),
+  );
+});
+
+test('a prerelease cannot be ruled out, a release outside the range is', () => {
+  const lockfile = readLockfile(`{
+    "workspaces": { "": { "dependencies": { "beta": "1.0.0-beta.1", "fixed": "1.0.1" } } },
+    "packages": {
+      "beta": ["beta@1.0.0-beta.1", "", {}, "sha512-a"],
+      "fixed": ["fixed@1.0.1", "", {}, "sha512-b"],
+    }
+  }`);
+
+  const [workspace] = lockfile?.workspaces ?? [];
+
+  if (lockfile === undefined || workspace === undefined) {
+    throw new Error('no lockfile');
+  }
+
+  const older = { ...ANY_VERSION, vulnerableVersions: '<1.0.0' };
+
+  const advisories = new Map([
+    ['beta', [older]],
+    ['fixed', [older]],
+  ]);
+
+  expect([...findExposures(lockfile, workspace, advisories).keys()]).toEqual(['beta']);
+});
+
 test('a nested scoped package is found under its parent first', () => {
   const lockfile = readLockfile(`{
     "workspaces": { "": { "dependencies": { "@a/b": "1" } } },

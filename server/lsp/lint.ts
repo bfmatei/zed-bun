@@ -1,3 +1,4 @@
+import { buildDisableEdits } from './directive.ts';
 import { parseToolFailure } from './failure.ts';
 import type { ToolFailure } from './failure.ts';
 import { SEVERITY } from './protocol.ts';
@@ -141,13 +142,23 @@ export function buildLintActions(
   const starts = createLineStarts(text);
   const actions: CodeAction[] = [];
 
-  for (const message of messages) {
-    const diagnosticRange = rangeOf(message, text, starts);
+  const here = messages
+    .map((message) => {
+      const diagnosticRange = rangeOf(message, text, starts);
+      const problem = { line: diagnosticRange.start.line, rule: message.ruleId ?? '' };
 
-    if (!rangesOverlap(diagnosticRange, range)) {
-      continue;
-    }
+      return { message, diagnosticRange, problem };
+    })
+    .filter(({ diagnosticRange }) => rangesOverlap(diagnosticRange, range));
 
+  const disableEdits = buildDisableEdits(
+    uri,
+    text,
+    starts,
+    here.map(({ problem }) => problem).filter(({ rule }) => disableRuleActions && rule !== ''),
+  );
+
+  for (const { message, diagnosticRange, problem } of here) {
     const diagnostics = [buildDiagnostic(message, diagnosticRange)];
     const rule = message.ruleId ?? 'bun lint';
 
@@ -170,26 +181,14 @@ export function buildLintActions(
       });
     }
 
-    if (disableRuleActions && message.ruleId !== null) {
-      const line = diagnosticRange.start.line;
-      const lineText = text.slice(starts[line] ?? 0, starts[line + 1] ?? text.length);
-      const indent = /^[ \t]*/.exec(lineText)?.[0] ?? '';
-      const start = { line, character: 0 };
+    const disableEdit = disableEdits.get(problem);
 
+    if (disableEdit !== undefined) {
       actions.push({
-        title: `Disable ${message.ruleId} for this line`,
+        title: `Disable ${problem.rule} for this line`,
         kind: 'quickfix',
         diagnostics,
-        edit: {
-          changes: {
-            [uri]: [
-              {
-                range: { start, end: start },
-                newText: `${indent}// eslint-disable-next-line ${message.ruleId}\n`,
-              },
-            ],
-          },
-        },
+        edit: { changes: { [uri]: [disableEdit] } },
       });
     }
   }

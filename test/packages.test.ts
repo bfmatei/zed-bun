@@ -10,10 +10,11 @@ import {
   findNewer,
   isFromRegistry,
   readInstalled,
-  readRegistry,
 } from '../server/lsp/packages.ts';
-import type { Facts } from '../server/lsp/packages.ts';
+import type { Facts, Installed } from '../server/lsp/packages.ts';
 import type { Range } from '../server/lsp/protocol.ts';
+import { DEFAULT_REGISTRY } from '../server/lsp/registry.ts';
+import type { Registry } from '../server/lsp/registry.ts';
 
 const PACKAGE = `{
   "name": "probe",
@@ -30,7 +31,7 @@ const PACKAGE = `{
 }
 `;
 
-const REGISTRY = readRegistry({ install: { scopes: { acme: 'https://npm.acme.dev' } } }, '');
+const REGISTRY: Registry = { url: DEFAULT_REGISTRY, privateScopes: new Set(['@acme']) };
 
 const FACTS = new Map<string, Facts>([
   ['minimist@1.2.0', { tags: { latest: '1.2.8' }, deprecated: undefined }],
@@ -42,11 +43,11 @@ function readFacts(name: string, version: string): Facts | undefined {
   return FACTS.get(`${name}@${version}`);
 }
 
-const INSTALLED = new Map<string, string | undefined>([
-  ['minimist', '1.2.0'],
-  ['left-pad', '2.0.0'],
-  ['request', '2.88.2'],
-  ['missing', undefined],
+const INSTALLED = new Map<string, Installed>([
+  ['minimist', { version: '1.2.0', allowed: true, asked: true }],
+  ['left-pad', { version: '2.0.0', allowed: false, asked: true }],
+  ['request', { version: '2.88.2', allowed: true, asked: true }],
+  ['missing', { version: undefined, allowed: false, asked: false }],
 ]);
 
 test('dependencies are found with the places of their names and versions', () => {
@@ -81,20 +82,13 @@ test("a workspace, a path, git and a private scope's packages never go to the pu
   expect(
     shapes.map((range) =>
       isFromRegistry(
-        { name: 'x', range, keyStart: 0, keyEnd: 0, valueStart: 0, valueEnd: 0 },
+        { name: 'x', range, peer: false, keyStart: 0, keyEnd: 0, valueStart: 0, valueEnd: 0 },
         REGISTRY,
       ),
     ),
   ).toEqual([false, false, false, false, false]);
 
-  expect(
-    readRegistry({}, '@corp:registry=https://npm.corp\nregistry=https://mirror.example/\n'),
-  ).toEqual({
-    url: 'https://mirror.example',
-    privateScopes: new Set(['@corp']),
-  });
-
-  expect(buildDistTagsUrl(REGISTRY, '@types/bun')).toEqual(
+  expect(buildDistTagsUrl(DEFAULT_REGISTRY, '@types/bun')).toEqual(
     'https://registry.npmjs.org/-/package/@types%2Fbun/dist-tags',
   );
 });
@@ -123,8 +117,112 @@ test('what bun.lock took from a workspace or git is never asked of the registry,
   );
 
   expect(readInstalled(lockfile, workspace, declared, REGISTRY)).toEqual(
-    new Map([['left-pad', '1.0.0']]),
+    new Map([['left-pad', { version: '1.0.0', allowed: true, asked: true }]]),
   );
+});
+
+function readFrom(
+  lock: string,
+  manifest: string,
+  registry: Registry = REGISTRY,
+): Map<string, Installed> {
+  const lockfile = readLockfile(lock);
+  const [workspace] = lockfile?.workspaces ?? [];
+
+  if (lockfile === undefined || workspace === undefined) {
+    throw new Error('no lockfile');
+  }
+
+  return readInstalled(lockfile, workspace, findDeclaredDependencies(manifest), registry);
+}
+
+test('a package that came from another registry is checked, and never asked for by name', () => {
+  const lock = `{
+    "workspaces": { "": { "name": "app" } },
+    "packages": {
+      "public": ["public@1.0.0", "", {}, "sha512-a"],
+      "secret": ["secret@1.0.0", "https://npm.corp.example/secret/-/secret-1.0.0.tgz", {}, "sha512-b"],
+      "swapped": ["@corp/fork@1.0.0", "", {}, "sha512-c"],
+    }
+  }`;
+
+  const manifest =
+    '{ "dependencies": { "public": "^1.0.0", "secret": "^2.0.0", "swapped": "^1.0.0" } }';
+
+  const read = (url: string | undefined): (string | boolean)[][] =>
+    [...readFrom(lock, manifest, { url, privateScopes: new Set() })].map(
+      ([name, { allowed, asked }]) => [name, allowed, asked],
+    );
+
+  expect(read(DEFAULT_REGISTRY)).toEqual([
+    ['public', true, true],
+    ['secret', false, false],
+    ['swapped', true, false],
+  ]);
+
+  expect(read('https://npm.corp.example/npm')).toEqual([
+    ['public', true, true],
+    ['secret', false, true],
+    ['swapped', true, false],
+  ]);
+
+  expect(read(undefined).map(([, , asked]) => asked)).toEqual([false, false, false]);
+});
+
+test('an override decides the version, whatever the range', () => {
+  const lock = `{
+    "workspaces": { "": { "name": "app" } },
+    "overrides": {
+      "pinned": "3.0.1",
+      "ranged@^2": { ".": "3.0.1" },
+      "parent": { "other": "3.0.1" },
+    },
+    "packages": {
+      "pinned": ["pinned@3.0.1", "", {}, "sha512-a"],
+      "ranged": ["ranged@3.0.1", "", {}, "sha512-b"],
+      "parent": ["parent@3.0.1", "", {}, "sha512-c"],
+      "other": ["other@3.0.1", "", {}, "sha512-d"],
+    }
+  }`;
+
+  const manifest =
+    '{ "dependencies": { "pinned": "^2.0.0", "ranged": "^2.0.0", "parent": "^2.0.0", "other": "^2.0.0" } }';
+
+  expect([...readFrom(lock, manifest)].map(([name, { allowed }]) => [name, allowed])).toEqual([
+    ['pinned', true],
+    ['ranged', true],
+    ['parent', false],
+    ['other', false],
+  ]);
+});
+
+test('a peer that bun install left out is not missing, one that it has not seen is', () => {
+  const lock = `{
+    "workspaces": {
+      "": {
+        "name": "library",
+        "devDependencies": { "both": "^1.0.0" },
+        "peerDependencies": { "both": "^1.0.0", "optional": "^3.0.0", "older": "^18.0.0" },
+        "optionalPeers": ["optional"],
+      },
+    },
+    "packages": { "older": ["older@17.0.2", "", {}, "sha512-a"] }
+  }`;
+
+  const manifest = `{
+    "devDependencies": { "both": "^1.0.0" },
+    "peerDependencies": {
+      "both": "^1.0.0",
+      "optional": "^3.0.0",
+      "older": "^18.0.0",
+      "added": "^1.0.0"
+    }
+  }`;
+
+  expect([...readFrom(lock, manifest)].map(([name, { version }]) => [name, version])).toEqual([
+    ['both', undefined],
+    ['added', undefined],
+  ]);
 });
 
 test('an update keeps the shape of a simple range and leaves others alone', () => {
@@ -133,6 +231,19 @@ test('an update keeps the shape of a simple range and leaves others alone', () =
       buildUpdatedRange(range, '1.2.8'),
     ),
   ).toEqual(['^1.2.8', '~1.2.8', '1.2.8', '=1.2.8', undefined, undefined]);
+
+  expect(['18', '^18', '~18.2', 'v18'].map((range) => buildUpdatedRange(range, '19.1.0'))).toEqual([
+    '19',
+    '^19',
+    '~19.1',
+    '19',
+  ]);
+
+  expect(buildUpdatedRange('18', '19.0.0-rc.1')).toEqual('19.0.0-rc.1');
+
+  expect(
+    ['^18', '~18.3', '18', '=18', '18.3'].map((range) => buildUpdatedRange(range, '18.3.1')),
+  ).toEqual(['^18.3.1', '~18.3.1', undefined, undefined, undefined]);
 });
 
 test('what the install lacks is a warning, a newer version is information', () => {

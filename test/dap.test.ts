@@ -138,3 +138,26 @@ test('a breakpoint in a test stops bun test there, launched as the gutter task i
 
   expect(at(await stopAt(launch, path, 5), 'line')).toEqual(5);
 }, 30_000);
+
+test("a debugged test reads the project's .env.test, as in a terminal", async () => {
+  const root = createProject({
+    '.env': 'TARGET=development\n',
+    '.env.test': 'TARGET=test\n',
+    'math.test.ts': TEST,
+  });
+
+  client = createClient(createServerCommand('dap'), root);
+
+  const path = join(root, 'math.test.ts');
+  const launch = { request: 'launch', runtimeArgs: ['test', path], cwd: root };
+
+  const read = await stopAt(launch, path, 5).then((frame) =>
+    request('evaluate', {
+      expression: 'process.env.TARGET',
+      frameId: at(frame, 'id'),
+      context: 'watch',
+    }),
+  );
+
+  expect(textAt(read, 'body', 'result').replaceAll('"', '')).toEqual('test');
+}, 30_000);

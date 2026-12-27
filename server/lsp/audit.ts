@@ -20,11 +20,20 @@ export interface Workspace {
   path: string;
   name: string | undefined;
   dependencies: string[];
+  peers: Map<string, unknown>;
+}
+
+export interface LockedPackage {
+  name: string;
+  version: string;
+  tarball: string | undefined;
+  dependencies: string[];
 }
 
 export interface Lockfile {
   workspaces: Workspace[];
-  packages: Map<string, { name: string; version: string; dependencies: string[] }>;
+  packages: Map<string, LockedPackage>;
+  overrides: Set<string>;
 }
 
 export const DEPENDENCY_FIELDS = [
@@ -33,6 +42,8 @@ export const DEPENDENCY_FIELDS = [
   'optionalDependencies',
   'peerDependencies',
 ];
+
+const STABLE_VERSION = /^\d+\.\d+\.\d+(?:\+[\w.-]+)?$/;
 
 export function buildAuditArgs(): string[] {
   return ['audit', '--json'];
@@ -104,31 +115,48 @@ export function readLockfile(text: string): Lockfile | undefined {
             path,
             name: typeof value['name'] === 'string' ? value['name'] : undefined,
             dependencies: readDependencyNames(value),
+            peers: new Map(
+              Object.entries(isRecord(value['peerDependencies']) ? value['peerDependencies'] : {}),
+            ),
           },
         ]
       : [],
   );
 
-  const packages = new Map<string, { name: string; version: string; dependencies: string[] }>();
+  const packages = new Map<string, LockedPackage>();
 
   for (const [key, entry] of Object.entries(parsed['packages'])) {
     if (!Array.isArray(entry) || typeof entry[0] !== 'string') {
       continue;
     }
 
-    const at = entry[0].lastIndexOf('@');
-    const name = at > 0 ? entry[0].slice(0, at) : entry[0];
-    const version = at > 0 ? entry[0].slice(at + 1) : '';
-    const metadata: unknown = entry[2];
+    const name = nameOf(entry[0]);
+    const tarball: unknown = entry[1];
+    const metadata: unknown = entry.find(isRecord);
 
     packages.set(key, {
       name,
-      version,
+      version: entry[0].slice(name.length + 1),
+      tarball: typeof tarball === 'string' ? tarball : undefined,
       dependencies: isRecord(metadata) ? readDependencyNames(metadata) : [],
     });
   }
 
-  return { workspaces, packages };
+  return { workspaces, packages, overrides: readOverrides(parsed['overrides']) };
+}
+
+function readOverrides(value: unknown): Set<string> {
+  return new Set(
+    Object.entries(isRecord(value) ? value : {})
+      .filter(([, range]) => !isRecord(range) || '.' in range)
+      .map(([key]) => nameOf(key)),
+  );
+}
+
+function nameOf(specifier: string): string {
+  const at = specifier.indexOf('@', 1);
+
+  return at === -1 ? specifier : specifier.slice(0, at);
 }
 
 export function findExposures(
@@ -202,7 +230,7 @@ export function findExposures(
 }
 
 function isAffected(advisory: Advisory, version: string): boolean {
-  if (advisory.vulnerableVersions === undefined || !/^\d+\.\d+\.\d+/.test(version)) {
+  if (advisory.vulnerableVersions === undefined || !STABLE_VERSION.test(version)) {
     return true;
   }
 
@@ -336,14 +364,14 @@ function splitKey(key: string): string[] {
   return parts;
 }
 
-export function findInstalledVersion(
+export function findInstalled(
   lockfile: Lockfile,
   workspace: Workspace,
   name: string,
-): string | undefined {
+): LockedPackage | undefined {
   const key = resolveKey(lockfile, workspace.name === undefined ? [] : [workspace.name], name);
 
-  return key === undefined ? undefined : lockfile.packages.get(key)?.version;
+  return key === undefined ? undefined : lockfile.packages.get(key);
 }
 
 function resolveKey(lockfile: Lockfile, parent: string[], name: string): string | undefined {

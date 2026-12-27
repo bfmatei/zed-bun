@@ -173,5 +173,10 @@ files = ["server/quiet-console.ts"]
 rules = { "no-console" = "off" }
 
 [[lint.overrides]]
-files = ["server/lsp/run.ts", "server/trace.ts"]
+files = [
+  "server/lsp/registry.ts",
+  "server/lsp/run.ts",
+  "server/trace.ts",
+  "test/helpers/fixture.ts",
+]
 rules = { "n/no-process-env" = "off" }

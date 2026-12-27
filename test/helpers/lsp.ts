@@ -9,6 +9,7 @@ import { formatFrame } from '../../server/wire.ts';
 import { createClient, createInbox } from './client.ts';
 import type { Client, Message } from './client.ts';
 import { createServerCommand } from './fixture.ts';
+import type { Environment } from './fixture.ts';
 import { isRecord, listAt } from './read.ts';
 
 export const BUN_PROJECT = {
@@ -101,8 +102,9 @@ export function start(
   root: string,
   initializationOptions: unknown = {},
   capabilities: Record<string, unknown> = {},
+  env?: Environment,
 ): Promise<Message> {
-  client = createClient(createServerCommand('lsp'), root);
+  client = createClient(createServerCommand('lsp'), root, env);
 
   return initialize(root, initializationOptions, capabilities);
 }

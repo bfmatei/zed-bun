@@ -49,6 +49,15 @@ const inside = $\`echo \${$\`pwd\`.text()}\`;`;
   ]);
 });
 
+test('markup and regular expressions before a command do not hide it', () => {
+  const source = `const view = <p>It's at http://localhost</p>;
+const text = <Foo a={b} />;
+const safe = text.replace(/>/g, "'");
+await $\`ls\`;`;
+
+  expect(read(source)).toEqual([['function', 'ls']]);
+});
+
 test('a string around an interpolation stays a string on both sides', () => {
   const source = 'await $`echo "a ${b} c" done`;';
 

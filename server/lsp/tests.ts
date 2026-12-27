@@ -1,5 +1,9 @@
 import { isAbsolute, resolve } from 'node:path';
 
+import { maskCode } from './code.ts';
+import type { MaskedCode } from './code.ts';
+import { createLineStarts } from './text.ts';
+
 export interface TestFailure {
   line: number;
   column: number;
@@ -16,6 +20,17 @@ export interface TestScope {
   suites: string[] | undefined;
   inSuite: boolean;
   test: string | undefined;
+}
+
+export interface TestCall {
+  start: number;
+  close: number;
+  name: string | undefined;
+}
+
+export interface TestCalls {
+  tests: TestCall[];
+  suites: TestCall[];
 }
 
 export interface TestCase {
@@ -44,14 +59,13 @@ const FAILURE = /<(failure|error)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/;
 const FRAME = /\(?((?:\/|\.{1,2}\/)?[^\s():]+):(\d+):(\d+)\)?/g;
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 
-const TEST_CALL =
-  /\b(?:test|it)(?:\.(?:only|skip|todo|failing|concurrent|serial|if\([^)]*\)))*\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/g;
-
-const SUITE_CALL =
-  /\bdescribe(?:\.(?:only|skip|todo|concurrent|serial|if\([^)]*\)|each\([^)]*\)))*\s*\(/g;
-
 const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
-const LITERAL_NAME = /^\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/;
+const LITERAL_NAME = /^\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1\s*[,)]/;
+const TEST = /(?<![\w$.])(?:test|it)(?![\w$])/g;
+const SUITE = /(?<![\w$.])describe(?![\w$])/g;
+const MODIFIER = /^\.\s*[\w$]+/;
+const FORMATS_NAME = /\.\s*(?:each|for)$/;
+const MODIFIER_LENGTH = 64;
 
 export function buildTestArgs(path: string, reportPath: string, selection?: Selection): string[] {
   const pattern =
@@ -69,18 +83,18 @@ export function formatSelection(selection: Selection): string {
   return selection.names.join(' > ');
 }
 
+export function findTestCalls(text: string): TestCalls {
+  const masked = maskCode(text);
+
+  return { tests: readCalls(text, masked, TEST), suites: readCalls(text, masked, SUITE) };
+}
+
 export function findTestLines(
   text: string,
+  { tests }: TestCalls,
   line: number,
 ): { first: number; last: number } | undefined {
-  const starts = [0];
-
-  for (let index = 0; index < text.length; index++) {
-    if (text[index] === '\n') {
-      starts.push(index + 1);
-    }
-  }
-
+  const starts = createLineStarts(text);
   const lineStart = starts[line - 1];
 
   if (lineStart === undefined) {
@@ -89,72 +103,113 @@ export function findTestLines(
 
   const lineEnd = starts[line] ?? text.length;
 
-  for (const match of text.matchAll(TEST_CALL)) {
-    if (match.index < lineStart) {
-      continue;
-    }
+  const call =
+    tests.find(({ start }) => start >= lineStart && start < lineEnd) ??
+    tests.findLast(({ start, close }) => start < lineStart && close >= lineStart);
 
-    if (match.index >= lineEnd) {
+  return call === undefined
+    ? undefined
+    : {
+        first: starts.findLastIndex((start) => start <= call.start) + 1,
+        last: starts.findLastIndex((start) => start <= call.close) + 1,
+      };
+}
+
+export function findTestScope(text: string, offset: number): TestScope {
+  const calls = findTestCalls(text);
+  const isAround = ({ start, close }: TestCall): boolean => start <= offset && close >= offset;
+  const suites = calls.suites.filter(isAround).map(({ name }) => name);
+  const named = suites.every((suite): suite is string => suite !== undefined);
+
+  return {
+    suites: named ? suites : undefined,
+    inSuite: suites.length > 0,
+    test: calls.tests.findLast(isAround)?.name,
+  };
+}
+
+function readCalls(text: string, masked: MaskedCode, functions: RegExp): TestCall[] {
+  return [...masked.code.matchAll(functions)].flatMap((match) => {
+    const call = readCall(text, masked, match.index, match.index + match[0].length);
+
+    return call === undefined ? [] : [call];
+  });
+}
+
+function readCall(
+  text: string,
+  { code, templateEnds }: MaskedCode,
+  start: number,
+  end: number,
+): TestCall | undefined {
+  let index = end;
+  let formatted = false;
+
+  while (index < code.length) {
+    const char = code[index] ?? '';
+
+    if (/\s/.test(char)) {
+      index = templateEnds.get(index) ?? index + 1;
+    } else if (char === '.') {
+      const modifier = MODIFIER.exec(code.slice(index, index + MODIFIER_LENGTH))?.[0] ?? char;
+
+      formatted ||= FORMATS_NAME.test(modifier);
+      index += modifier.length;
+    } else if (char === '<') {
+      index = findClose(code, index, '<', '>') + 1;
+    } else if (char === '(') {
+      const close = findClose(code, index, '(', ')');
+
+      if (!isCalledAgain(code, close + 1)) {
+        return { start, close, name: formatted ? undefined : readName(text.slice(index + 1)) };
+      }
+
+      index = close + 1;
+    } else {
       return undefined;
     }
-
-    const name = match[2] ?? '';
-    const open = match.index + match[0].lastIndexOf('(', match[0].length - name.length - 2);
-    const close = closingParen(text, open);
-    const last = starts.findLastIndex((start) => start <= close) + 1;
-
-    return { first: line, last };
   }
 
   return undefined;
 }
 
-export function findTestScope(text: string, offset: number): TestScope {
-  const suites: (string | undefined)[] = [];
+function isCalledAgain(code: string, index: number): boolean {
+  let next = index;
 
-  for (const match of text.matchAll(SUITE_CALL)) {
-    if (match.index > offset) {
-      break;
-    }
-
-    const open = match.index + match[0].length - 1;
-
-    if (closingParen(text, open) < offset) {
-      continue;
-    }
-
-    const literal = LITERAL_NAME.exec(text.slice(open + 1));
-    const name = literal?.[2];
-
-    const formatted =
-      match[0].includes('.each') || (literal?.[1] === '`' && name?.includes('${') === true);
-
-    suites.push(name === undefined || formatted ? undefined : name.replaceAll(/\\(.)/g, '$1'));
+  while (/\s/.test(code[next] ?? '')) {
+    next += 1;
   }
 
-  let test: string | undefined;
+  return code[next] === '(';
+}
 
-  for (const match of text.matchAll(TEST_CALL)) {
-    if (match.index > offset) {
-      break;
-    }
+function findClose(code: string, open: number, opening: string, closing: string): number {
+  let depth = 0;
 
-    const name = match[2] ?? '';
+  for (let index = open; index < code.length; index++) {
+    const char = code[index];
 
-    if (match[1] === '`' && name.includes('${')) {
-      continue;
-    }
+    if (char === opening) {
+      depth += 1;
+    } else if (char === closing && !(closing === '>' && code[index - 1] === '=')) {
+      depth -= 1;
 
-    const open = match.index + match[0].lastIndexOf('(', match[0].length - name.length - 2);
-
-    if (closingParen(text, open) >= offset) {
-      test = name.replaceAll(/\\(.)/g, '$1');
+      if (depth === 0) {
+        return index;
+      }
     }
   }
 
-  const named = suites.every((suite): suite is string => suite !== undefined);
+  return code.length;
+}
 
-  return { suites: named ? suites : undefined, inSuite: suites.length > 0, test };
+function readName(argument: string): string | undefined {
+  const literal = LITERAL_NAME.exec(argument);
+  const name = literal?.[2];
+
+  return literal?.[1] === '`' && name?.includes('${') === true
+    ? undefined
+    : name?.replaceAll(/\\(.)/g, '$1');
 }
 
 export function parseJunit(xml: string, root: string, testPath: string): TestReport {
@@ -230,49 +285,6 @@ export function parseJunit(xml: string, root: string, testPath: string): TestRep
   }
 
   return report;
-}
-
-function closingParen(text: string, open: number): number {
-  let depth = 0;
-  let index = open;
-
-  while (index < text.length) {
-    const char = text[index];
-
-    if (char === '"' || char === "'" || char === '`') {
-      index += 1;
-
-      while (index < text.length && text[index] !== char) {
-        index += text[index] === '\\' ? 2 : 1;
-      }
-    } else if (char === '/' && text[index + 1] === '/') {
-      index = text.indexOf('\n', index);
-
-      if (index === -1) {
-        return text.length;
-      }
-    } else if (char === '/' && text[index + 1] === '*') {
-      index = text.indexOf('*/', index + 2);
-
-      if (index === -1) {
-        return text.length;
-      }
-
-      index += 1;
-    } else if (char === '(') {
-      depth += 1;
-    } else if (char === ')') {
-      depth -= 1;
-
-      if (depth === 0) {
-        return index;
-      }
-    }
-
-    index += 1;
-  }
-
-  return text.length;
 }
 
 function findFrame(

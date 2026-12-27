@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 
-import { buildTestArgs, findTestScope, parseJunit, TEST_FILE } from '../server/lsp/tests.ts';
+import {
+  buildTestArgs,
+  findTestCalls,
+  findTestLines,
+  findTestScope,
+  parseJunit,
+  TEST_FILE,
+} from '../server/lsp/tests.ts';
 
 const XML = `<?xml version="1.0" encoding="UTF-8"?>
 <testsuites name="bun test" tests="3" failures="1">
@@ -96,6 +103,121 @@ test('the scope at the cursor is the describe blocks around it and the innermost
   const conditional = "test.if(true)('only here', () => {\n  expect(1).toBe(1);\n});\n";
 
   expect(findTestScope(conditional, conditional.indexOf('expect')).test).toEqual('only here');
+});
+
+function scopeAt(source: string, code: string): (string | undefined)[] {
+  const { suites, test: name } = findTestScope(source, source.indexOf(code));
+
+  return [suites?.join(' > '), name];
+}
+
+test('a parenthesis in a regular expression, a string or a comment closes nothing', () => {
+  const source = `describe('text', () => {
+  test('splits', () => {
+    const open = /[(]\\(/;
+    const quote = /'/g;
+    expect('a(b'.split(/\\(/)).toEqual(['a', 'b']); // (
+    expect(1 / 2 / 1).toBe(0.5);
+  });
+});
+
+test('after', () => {
+  expect(true).toBe(true);
+});
+`;
+
+  expect(scopeAt(source, 'expect(1 / 2')).toEqual(['text', 'splits']);
+  expect(scopeAt(source, 'expect(true)')).toEqual(['', 'after']);
+});
+
+test("a method called test and a test in a comment are not the cursor's test", () => {
+  const source = `test('matches', () => {
+  // test('old', () => {
+  expect(/a/.test('b')).toBe(false);
+  expect(pattern.test('b' + sum(1))).toBe(false);
+});
+`;
+
+  expect(scopeAt(source, "'b')")).toEqual(['', 'matches']);
+  expect(scopeAt(source, 'sum')).toEqual(['', 'matches']);
+  expect(scopeAt(source, 'old')).toEqual(['', 'matches']);
+});
+
+test('markup is read past, its text and closing tags included', () => {
+  const source = `describe('view', () => {
+  test('renders', () => {
+    render(<p>Don't stop at http://localhost</p>);
+    render(<Foo onClick={() => go()} />);
+    render(<br />);
+    expect(a).toBe(b);
+  });
+
+  test('escapes', () => {
+    expect(text.replace(/>/g, '&gt;')).toBe(import('./a'));
+  });
+});
+
+describe('other', () => {
+  test('last', () => {
+    expect(c).toBe(d);
+  });
+});
+`;
+
+  expect(scopeAt(source, 'expect(a)')).toEqual(['view', 'renders']);
+  expect(scopeAt(source, "import('./a')")).toEqual(['view', 'escapes']);
+  expect(scopeAt(source, 'expect(c)')).toEqual(['other', 'last']);
+});
+
+test('a condition, a table and a type are read past to the name', () => {
+  const source = `describe.skipIf(isCI())('slow', () => {
+  test.skipIf(process.env['CI'] === '(')('waits', () => {
+    expect(a).toBe(b);
+  });
+
+  test.each<[number, () => void]>([[1, f()]])('counts %d', () => {
+    expect(c).toBe(d);
+  });
+
+  test('joined ' + name, () => {
+    expect(e).toBe(f);
+  });
+});
+
+describe.each\`
+  a    | b
+  \${1} | \${2}
+\`('row $a', () => {
+  test('is', () => {
+    expect(g).toBe(h);
+  });
+});
+`;
+
+  expect(scopeAt(source, 'expect(a)')).toEqual(['slow', 'waits']);
+  expect(scopeAt(source, 'expect(c)')).toEqual(['slow', undefined]);
+  expect(scopeAt(source, 'expect(e)')).toEqual(['slow', undefined]);
+  expect(scopeAt(source, 'expect(g)')).toEqual([undefined, 'is']);
+});
+
+test("the line that Bun gives a test leads to all of it, though a condition moves it to the test's name", () => {
+  const source = `test.skipIf(false)(
+  'over lines',
+  () => {
+    expect(1).toBe(2);
+  },
+);
+
+expect(1);
+`;
+
+  const calls = findTestCalls(source);
+
+  expect([1, 2, 8].map((line) => findTestLines(source, calls, line))).toEqual([
+    { first: 1, last: 6 },
+    { first: 1, last: 6 },
+    undefined,
+  ]);
 });
 
 test("a run is for a test's whole name, or for every test whose name starts with a block's", () => {

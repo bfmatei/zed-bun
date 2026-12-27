@@ -17,6 +17,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BUNDLE_PREFIX: &str = "zed-bun-";
 const PARTIAL_SUFFIX: &str = ".part";
 const CONFIG_NAME: &str = "zed-bun.bunfig.toml";
+const NO_ENV_FILE: &str = "--no-env-file";
 
 const SHELL_SYNTAX: &[char] = &[
     '|', '&', ';', '<', '>', '(', ')', '$', '`', '\\', '"', '\'', '*', '?',
@@ -45,7 +46,7 @@ impl BunExtension {
 
         let config = directory.join(CONFIG_NAME).to_string_lossy().into_owned();
 
-        Ok(vec![format!("--config={config}"), bundle, mode.to_string()])
+        Ok(bundle_args(&config, bundle, mode))
     }
 
     fn fetch_bundle(&mut self, server: Option<&LanguageServerId>) -> zed::Result<String> {
@@ -85,7 +86,7 @@ impl BunExtension {
                 fs::remove_file(&partial).ok();
 
                 let message = format!(
-                    "Downloading {url} failed ({error}). To run a bundle built locally, set lsp.bun.settings.server.path."
+                    "Downloading {url} failed ({error}). The Development section of the README says how to run a bundle built locally."
                 );
 
                 if let Some(server) = server {
@@ -114,6 +115,15 @@ impl BunExtension {
     }
 }
 
+fn bundle_args(config: &str, bundle: String, mode: &str) -> Vec<String> {
+    vec![
+        NO_ENV_FILE.to_string(),
+        format!("--config={config}"),
+        bundle,
+        mode.to_string(),
+    ]
+}
+
 fn remove_other_bundles(keep: &str) {
     let Ok(entries) = fs::read_dir(".") else {
         return;
@@ -137,28 +147,26 @@ fn write_if_changed(name: &str, text: &str) -> zed::Result<()> {
     fs::write(name, text).map_err(|error| format!("writing {name}: {error}"))
 }
 
-fn local_bundle(settings: &LspSettings) -> Option<String> {
+fn read_settings(worktree: &Worktree) -> LspSettings {
+    LspSettings::for_worktree(SERVER, worktree).unwrap_or_default()
+}
+
+fn runtime_path(settings: &LspSettings) -> Option<String> {
     settings
         .settings
         .as_ref()
-        .and_then(|value| value.pointer("/server/path"))
+        .and_then(|value| value.pointer("/runtime/path"))
         .and_then(Value::as_str)
         .filter(|path| !path.is_empty())
         .map(str::to_string)
 }
 
-fn read_settings(worktree: &Worktree) -> LspSettings {
-    LspSettings::for_worktree(SERVER, worktree).unwrap_or_default()
-}
-
 fn find_bun(settings: &LspSettings, worktree: &Worktree) -> zed::Result<String> {
-    settings
-        .binary
-        .as_ref()
-        .and_then(|binary| binary.path.clone())
+    runtime_path(settings)
         .or_else(|| worktree.which("bun"))
         .ok_or_else(|| {
-            "Bun is not on the PATH of the project's shell: set lsp.bun.binary.path".to_string()
+            "Bun is not on the PATH of the project's shell: set lsp.bun.settings.runtime.path"
+                .to_string()
         })
 }
 
@@ -246,11 +254,17 @@ impl zed::Extension for BunExtension {
         language_server_id: &LanguageServerId,
         worktree: &Worktree,
     ) -> zed::Result<zed::Command> {
+        if language_server_id.as_ref() != SERVER {
+            return Err(format!(
+                "This extension has no language server called {language_server_id}"
+            ));
+        }
+
         let settings = read_settings(worktree);
 
         Ok(zed::Command {
             command: find_bun(&settings, worktree)?,
-            args: self.bun_args("lsp", local_bundle(&settings), Some(language_server_id))?,
+            args: self.bun_args("lsp", None, Some(language_server_id))?,
             env: environment(&settings, worktree),
         })
     }
@@ -291,7 +305,6 @@ impl zed::Extension for BunExtension {
         }
 
         let bun = find_bun(&settings, worktree)?;
-        let local = user_provided_debug_adapter_path.or_else(|| local_bundle(&settings));
 
         let mut configuration: Value = zed::serde_json::from_str(&config.config)
             .map_err(|error| format!("The debug scenario is not valid JSON: {error}"))?;
@@ -310,7 +323,7 @@ impl zed::Extension for BunExtension {
 
         Ok(DebugAdapterBinary {
             command: Some(bun),
-            arguments: self.bun_args("dap", local, None)?,
+            arguments: self.bun_args("dap", user_provided_debug_adapter_path, None)?,
             envs: environment(&settings, worktree),
             cwd: Some(worktree.root_path()),
             connection: None,
@@ -402,6 +415,54 @@ mod tests {
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| value.to_string()).collect()
+    }
+
+    fn lsp_settings(settings: Value) -> LspSettings {
+        zed::serde_json::from_value(json!({
+            "binary": { "path": "/opt/node", "arguments": ["server.js"] },
+            "settings": settings,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn keeps_the_env_files_and_bunfig_of_the_project_out_of_the_server() {
+        assert_eq!(
+            bundle_args(
+                "/work/zed-bun.bunfig.toml",
+                "/work/zed-bun.js".to_string(),
+                "lsp"
+            ),
+            strings(&[
+                "--no-env-file",
+                "--config=/work/zed-bun.bunfig.toml",
+                "/work/zed-bun.js",
+                "lsp"
+            ])
+        );
+    }
+
+    #[test]
+    fn reads_the_bun_to_run_from_its_own_setting() {
+        assert_eq!(
+            runtime_path(&lsp_settings(
+                json!({ "runtime": { "path": "/opt/bun/bin/bun" } })
+            )),
+            Some("/opt/bun/bin/bun".to_string())
+        );
+    }
+
+    #[test]
+    fn leaves_the_program_zed_starts_itself_alone() {
+        for settings in [
+            json!(null),
+            json!({}),
+            json!({ "runtime": {} }),
+            json!({ "runtime": { "path": "" } }),
+            json!({ "server": { "path": "/dist/zed-bun.js" } }),
+        ] {
+            assert_eq!(runtime_path(&lsp_settings(settings)), None);
+        }
     }
 
     #[test]

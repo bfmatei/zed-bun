@@ -1,8 +1,7 @@
 import { relative } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
-import { findTestLines } from './tests.ts';
-import type { TestCase, TestReport } from './tests.ts';
+import { findTestCalls, findTestLines } from './tests.ts';
+import type { TestCalls, TestCase, TestReport } from './tests.ts';
 
 const MAX_CODE_LINES = 40;
 const BEFORE_FAILURE = 12;
@@ -46,9 +45,13 @@ export function formatTestReport(report: TestReport, context: ReportContext): st
 
   const failed = cases.filter((test) => test.failure !== undefined);
 
-  if (failed.length > 0) {
-    lines.push('', '## Failures');
+  if (failed.length === 0) {
+    return `${lines.join('\n')}\n`;
   }
+
+  const calls = findTestCalls(context.source);
+
+  lines.push('', '## Failures');
 
   for (const test of failed) {
     const failure = test.failure;
@@ -63,18 +66,23 @@ export function formatTestReport(report: TestReport, context: ReportContext): st
       '',
       `### ${formatName(test)}`,
       '',
-      `[${place}](${pathToFileURL(context.testPath).href})`,
+      `[${place}](${encodePath(context.testPath)}:${failure.line}:${failure.column})`,
       '',
       ...formatFence('diff', formatDiff(failure.message)),
-      ...formatCode(context, test.line, failure.line),
+      ...formatCode(context, calls, test.line, failure.line),
     );
   }
 
   return `${lines.join('\n')}\n`;
 }
 
-function formatCode(context: ReportContext, line: number, failedLine: number): string[] {
-  const range = findTestLines(context.source, line);
+function formatCode(
+  context: ReportContext,
+  calls: TestCalls,
+  line: number,
+  failedLine: number,
+): string[] {
+  const range = findTestLines(context.source, calls, line);
 
   if (range === undefined) {
     return [];
@@ -153,6 +161,10 @@ export function formatRunFailure(context: ReportContext, output: string): string
     ...formatFence('text', tail),
     '',
   ].join('\n');
+}
+
+function encodePath(path: string): string {
+  return encodeURI(path).replaceAll(/[#?()]/g, (char) => `%${char.charCodeAt(0).toString(16)}`);
 }
 
 function formatDiff(message: string): string {

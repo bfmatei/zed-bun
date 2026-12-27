@@ -3,14 +3,16 @@ import { dirname, join, resolve } from 'node:path';
 
 import { devDependencies } from '../package.json';
 
-const FOLDER = process.argv[2];
+const [FOLDER, OPTION] = process.argv.slice(2);
 
-if (FOLDER === undefined) {
-  process.stderr.write('usage: bun scripts/playground.ts <folder>\n');
+if (FOLDER === undefined || (OPTION !== undefined && OPTION !== '--release')) {
+  process.stderr.write('usage: bun scripts/playground.ts <folder> [--release]\n');
   process.exit(2);
 }
 
 const ROOT = resolve(FOLDER);
+const BUNDLE = resolve(import.meta.dir, '../dist/zed-bun.js');
+const LOCAL = OPTION === undefined;
 
 const FILES: Record<string, string> = {
   'package.json': JSON.stringify(
@@ -109,10 +111,17 @@ test('subtracts', () => {
       ),
       lsp: {
         bun: {
-          binary: { env: { ZED_BUN_TRACE: join(ROOT, '.trace') } },
+          binary: {
+            ...(LOCAL && {
+              path: process.execPath,
+              arguments: ['--no-env-file', '--config=/dev/null', BUNDLE, 'lsp'],
+            }),
+            env: { ZED_BUN_TRACE: join(ROOT, '.trace') },
+          },
           settings: { typecheck: { aot: ['src/entry.ts'] } },
         },
       },
+      ...(LOCAL && { dap: { Bun: { binary: BUNDLE } } }),
     },
     null,
     2,

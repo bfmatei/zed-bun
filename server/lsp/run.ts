@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+
 export interface Outcome {
   exitCode: number;
   stdout: string;
@@ -19,6 +21,8 @@ export interface Runner {
   run: (args: string[], options: RunOptions) => Running;
   stopAll: () => void;
 }
+
+export const NOT_STARTED = 127;
 
 export function createRunner(): Runner {
   const running = new Set<() => void>();
@@ -55,6 +59,31 @@ export function createRunner(): Runner {
 }
 
 export function runBun(args: string[], options: RunOptions): Running {
+  try {
+    return startBun(args, options);
+  } catch (error) {
+    const stderr = `error: ${explainFailedStart(error, options.cwd)}\n`;
+
+    return {
+      outcome: Promise.resolve({ exitCode: NOT_STARTED, stdout: '', stderr }),
+      stop: () => undefined,
+    };
+  }
+}
+
+function explainFailedStart(error: unknown, cwd: string): string {
+  if (!existsSync(cwd)) {
+    return `${cwd} is no longer there`;
+  }
+
+  if (!existsSync(process.execPath)) {
+    return `${process.execPath} is no longer there. Restart the language server to run the Bun that replaced it.`;
+  }
+
+  return error instanceof Error ? error.message : String(error);
+}
+
+function startBun(args: string[], options: RunOptions): Running {
   const child = Bun.spawn([process.execPath, ...args], {
     cwd: options.cwd,
     stdin: options.stdin === undefined ? 'ignore' : Buffer.from(options.stdin),

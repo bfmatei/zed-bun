@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { createRunner, runBun } from '../server/lsp/run.ts';
+import { createRunner, NOT_STARTED, runBun } from '../server/lsp/run.ts';
 
 test('a limited run keeps the start and the end of what it printed, and reads it all', async () => {
   const script = "process.stdout.write('start' + 'x'.repeat(2_000_000) + 'end')";
@@ -46,6 +47,16 @@ test('a UTF-8 character across the middle of output at the limit stays intact', 
   }).outcome;
 
   expect(outcome?.stdout).toEqual(text);
+});
+
+test('a run that cannot start fails and says why', async () => {
+  const cwd = join(tmpdir(), 'zed-bun-no-such-folder');
+
+  expect(await runBun(['--version'], { cwd }).outcome).toEqual({
+    exitCode: NOT_STARTED,
+    stdout: '',
+    stderr: `error: ${cwd} is no longer there\n`,
+  });
 });
 
 test('a runner stops what it started and starts nothing once stopped', async () => {

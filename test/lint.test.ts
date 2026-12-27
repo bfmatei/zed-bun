@@ -9,6 +9,8 @@ import {
 } from '../server/lsp/lint.ts';
 import type { LintMessage } from '../server/lsp/lint.ts';
 
+import { HAS_LINT } from './helpers/lsp.ts';
+
 const TEXT = "const s = '\u{1F600}\u{1F600}';\n  export const t = s == 'x';\n";
 
 const REPORT = JSON.stringify([
@@ -54,44 +56,52 @@ test('a report becomes diagnostics at the columns bun lint gave', () => {
   ]);
 });
 
-test('a suggestion and the disable comment are offered where the problem is', () => {
-  const range = { start: { line: 1, character: 22 }, end: { line: 1, character: 22 } };
-  const actions = buildLintActions(readMessages(), TEXT, 'file:///a.ts', range, true);
+test.skipIf(!HAS_LINT)(
+  'a suggestion and the disable comment are offered where the problem is',
+  () => {
+    const range = { start: { line: 1, character: 22 }, end: { line: 1, character: 22 } };
+    const actions = buildLintActions(readMessages(), TEXT, 'file:///a.ts', range, true);
 
-  expect(actions.map((action) => [action.title, action.edit?.changes?.['file:///a.ts']])).toEqual([
-    [
-      "Use '===' instead of '=='.",
+    expect(actions.map((action) => [action.title, action.edit?.changes?.['file:///a.ts']])).toEqual(
       [
-        {
-          range: { start: { line: 1, character: 21 }, end: { line: 1, character: 23 } },
-          newText: '===',
-        },
+        [
+          "Use '===' instead of '=='.",
+          [
+            {
+              range: { start: { line: 1, character: 21 }, end: { line: 1, character: 23 } },
+              newText: '===',
+            },
+          ],
+        ],
+        [
+          'Disable eqeqeq for this line',
+          [
+            {
+              range: { start: { line: 1, character: 0 }, end: { line: 1, character: 0 } },
+              newText: '  // eslint-disable-next-line eqeqeq\n',
+            },
+          ],
+        ],
       ],
-    ],
-    [
-      'Disable eqeqeq for this line',
-      [
-        {
-          range: { start: { line: 1, character: 0 }, end: { line: 1, character: 0 } },
-          newText: '  // eslint-disable-next-line eqeqeq\n',
-        },
-      ],
-    ],
-  ]);
-});
+    );
+  },
+);
 
-test('actions across a selection keep the published diagnostics, including inferred ends', () => {
-  const messages = [
-    { ruleId: 'first', severity: 1, line: 1, column: 7, message: 'First', suggestions: [] },
-    ...readMessages(),
-  ];
+test.skipIf(!HAS_LINT)(
+  'actions across a selection keep the published diagnostics, including inferred ends',
+  () => {
+    const messages = [
+      { ruleId: 'first', severity: 1, line: 1, column: 7, message: 'First', suggestions: [] },
+      ...readMessages(),
+    ];
 
-  const range = { start: { line: 0, character: 0 }, end: { line: 1, character: 24 } };
-  const actions = buildLintActions(messages, TEXT, 'file:///a.ts', range, true);
-  const [first, second] = buildLintDiagnostics(messages, TEXT);
+    const range = { start: { line: 0, character: 0 }, end: { line: 1, character: 24 } };
+    const actions = buildLintActions(messages, TEXT, 'file:///a.ts', range, true);
+    const [first, second] = buildLintDiagnostics(messages, TEXT);
 
-  expect(actions.map((action) => action.diagnostics?.[0])).toEqual([first, second, second]);
-});
+    expect(actions.map((action) => action.diagnostics?.[0])).toEqual([first, second, second]);
+  },
+);
 
 test('nothing is offered away from the problem, nor the disable comment when it is off', () => {
   const elsewhere = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } };
