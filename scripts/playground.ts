@@ -15,6 +15,9 @@ const BUNDLE = resolve(import.meta.dir, '../dist/zed-bun.js');
 const LOCAL = OPTION === undefined;
 
 const FILES: Record<string, string> = {
+  '.gitignore': `node_modules/
+.trace/
+`,
   'package.json': JSON.stringify(
     {
       name: 'zed-bun-playground',
@@ -72,7 +75,7 @@ export function sub(a: number, b: number): number {
   'src/shell.ts': `import { $ } from 'bun';
 
 const folder = 'src';
-await $\`FOO=1 ls -la \${folder} | grep -c ts > /dev/null && echo "done $HOME"\`;
+await $\`FOO=1 ls -la \${folder} | grep -c ts > /dev/null && echo "done" $HOME\`;
 await $\`git status --short 2>&1\`.nothrow();
 `,
   'src/entry.ts': `const name = 'x' + String(Math.random());
@@ -153,16 +156,23 @@ Each step says what to do and what should happen. Note any step that does not, a
 `,
 };
 
+function run(command: string[]): void {
+  const { exitCode } = Bun.spawnSync(command, {
+    cwd: ROOT,
+    stdout: 'inherit',
+    stderr: 'inherit',
+  });
+
+  if (exitCode !== 0) {
+    process.exit(exitCode);
+  }
+}
+
 for (const [path, text] of Object.entries(FILES)) {
   mkdirSync(dirname(join(ROOT, path)), { recursive: true });
   writeFileSync(join(ROOT, path), text.endsWith('\n') ? text : `${text}\n`);
 }
 
-const install = Bun.spawnSync([process.execPath, 'install'], {
-  cwd: ROOT,
-  stdout: 'inherit',
-  stderr: 'inherit',
-});
-
+run(['git', 'init', '--quiet']);
+run([process.execPath, 'install']);
 process.stdout.write(`${ROOT}\n`);
-process.exit(install.exitCode);

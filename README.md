@@ -263,6 +263,7 @@ These come from Zed and cannot be changed by an extension:
 
 - **The code action button** is drawn in the blank space at the start of the cursor's line. A line that starts in the first four columns has no room, so Zed draws it on the nearest line, within eight, that has.
 - **The gutter's run and result icons**, ▷ and ⊗, belong to Zed's own test tasks, which run in a terminal and mark only the task that ran. The extension's runs show their results as marks on each failing `expect`, in the Project Diagnostics panel and in the report.
+- **Files that git ignores**, or a whole project in a folder it ignores, stay out of the Project Diagnostics panel until you open them, and get their Bun Shell colours only once you edit them. A project with a `.git` of its own does not follow the rules of a repository around it.
 - **The report's code** sits in a `<details>` block, which Zed's Markdown preview shows open; other viewers fold it.
 - **The report opens as Markdown text.** **markdown: open preview** renders it. Zed's `"markdown_preview": { "open_markdown_files_in_preview": true }` opens every Markdown file as a preview, this one included.
 
@@ -292,7 +293,7 @@ bun run check:rust                # Rust formatting, tests and the WebAssembly b
 bun run playground /some/folder   # use a new folder for the sample project
 ```
 
-Run **zed: install dev extension** and select the root of this repository, which takes the place of an installed copy. Then open the playground in Zed, trust it and follow its `CHECKLIST.md`. Its `.zed/settings.json` runs the bundle you just built, for the language server and the debugger, and turns on tracing in `.trace/`. With `--release` after the folder, the playground leaves the bundle to the extension, which downloads the one of its release.
+Run **zed: install dev extension** and select the root of this repository, which takes the place of an installed copy. Then open the playground in Zed, trust it and follow its `CHECKLIST.md`. The playground is a git repository of its own, so it can sit in an ignored folder such as `dist/`. Its `.zed/settings.json` runs the bundle you just built, for the language server and the debugger, and turns on tracing in `.trace/`. With `--release` after the folder, the playground leaves the bundle to the extension, which downloads the one of its release.
 
 To run your own bundle in another project, add this to its `.zed/settings.json`, with the paths on your machine:
 

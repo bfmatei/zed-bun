@@ -3,6 +3,9 @@ peer = false
 ignoreScripts = true
 minimumReleaseAge = 259200
 
+[test]
+pathIgnorePatterns = ["dist/**", "target/**", "vendor/**"]
+
 [fmt]
 printWidth = 100
 singleQuote = true
