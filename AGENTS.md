@@ -85,7 +85,7 @@ What a change must keep and the code does not show.
 
 ## Rules
 
-- `bun run check` passes before a change is done; after a change to `src/lib.rs`, `bun run check:rust` too.
+- `bun run check` passes before a change is done; after a change to `src/lib.rs`, `bun run check:rust` too. Where the session says that the `bun@lanx` plugin runs `bun run check`, leave it and `bun run fix` to the plugin, and run them yourself only before a commit.
 - `package.json`, `Cargo.toml` and `extension.toml` carry one version, which `bun run check` holds equal. The extension downloads the release tagged with it. Both workflows build with the stable Bun in `packageManager`, which Renovate moves with `@types/bun`.
 - The compatibility jobs run that build on earlier stable releases down to Bun 1.3.13, the first with the debugger's `ws+unix` support. Use `bun test --config=/dev/null` there because Bun 1.3 cannot parse the nested import groups in this repository's `bunfig.toml`. The tests expect the tools each release shipped, independently of the server's probes.
 - Renovate (`renovate.json`) opens its pull requests each morning between 04:00 and 10:00, for releases at least 3 days old, as `bunfig.toml`'s `minimumReleaseAge` asks of `bun add`. It merges npm's minor and patch updates, in one pull request, once the check workflow passes; an action and a crate are merged by hand, and a major, or a minor of `zed_extension_api`, which raises the oldest Zed the extension runs in, waits for its box in the Dependency Dashboard. It leaves `vendor/` alone, which only `scripts/vendor.ts` changes.
